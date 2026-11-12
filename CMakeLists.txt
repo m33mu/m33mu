@@ -683,6 +683,7 @@ add_custom_target(firmware-build
   COMMAND ${CMAKE_MAKE_PROGRAM} -C tests/firmware/test-nrf5340 app.bin
   COMMAND ${CMAKE_MAKE_PROGRAM} -C tests/firmware/test-nrf5340net app.bin
   COMMAND ${CMAKE_MAKE_PROGRAM} -C tests/firmware/test-nrf54lm20 app.bin
+  COMMAND ${CMAKE_MAKE_PROGRAM} -C tests/firmware/test-nrf54l all
   COMMAND ${CMAKE_MAKE_PROGRAM} -C tests/firmware/test-pic32ck all
   COMMAND ${CMAKE_MAKE_PROGRAM} -C tests/firmware/test-pic32ck-sdk clean all
   COMMAND ${CMAKE_MAKE_PROGRAM} -C tests/firmware/test-m2354 clean all
@@ -810,6 +811,10 @@ add_custom_target(test-firmware
   COMMAND $<TARGET_FILE:m33mu> --cpu stm32l552 tests/firmware/test-stm32l552-tz/app.bin
           --expect-bkpt 0x7f --timeout 60 --uart-stdout
   COMMAND $<TARGET_FILE:m33mu> --cpu nrf5340net tests/firmware/test-nrf5340net/app.bin
+          --expect-bkpt 0x7f --timeout 60 --uart-stdout --quit-on-faults
+  COMMAND $<TARGET_FILE:m33mu> --cpu nrf54l15 tests/firmware/test-nrf54l/app-nrf54l15.bin
+          --expect-bkpt 0x7f --timeout 60 --uart-stdout --quit-on-faults
+  COMMAND $<TARGET_FILE:m33mu> --cpu nrf54lm20 tests/firmware/test-nrf54l/app-nrf54lm20.bin
           --expect-bkpt 0x7f --timeout 60 --uart-stdout --quit-on-faults
   DEPENDS m33mu firmware-build
   WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
