@@ -106,6 +106,8 @@ add_executable(web_session_wasm_smoke
 )
 target_link_libraries(web_session_wasm_smoke PRIVATE m33mu_wasm_core)
 target_link_options(web_session_wasm_smoke PRIVATE
+  # The RW612 case backs a 64 MiB FlexSPI flash, past the fixed default heap.
+  -sALLOW_MEMORY_GROWTH=1
   -sENVIRONMENT=node
   -sSTACK_SIZE=1048576
 )
