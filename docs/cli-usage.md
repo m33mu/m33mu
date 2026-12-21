@@ -108,6 +108,11 @@ For firmware built with `clang -fprofile-instr-generate -fcoverage-mapping`
 - `--ta100:SPIx:cs=GPIONAME[:file=<path>][:profile=<name>][:serial=<hex>]`
 - `--iotsafe-uart:<uart-base-hex>[:file=<path>]`
 
+On `stm32h5f4`, `stm32h563`, `stm32h533` and `stm32u585` an SPI transaction ends
+when the `cs=` GPIO goes high, not when firmware clears `SPE` (except with
+hardware NSS output, `CFG2.SSOE` = 1), so give `cs=` to every device on an SPI
+driven with software NSS.
+
 ### Rust Plugin Secure Elements
 
 The following devices are compiled in only when `cargo` is found at build time
