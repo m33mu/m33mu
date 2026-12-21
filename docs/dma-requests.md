@@ -310,7 +310,8 @@ exchange, ports and priorities, privilege and GTZC (MPCBB/TZSC) checks and
 illegal-access events for DMA accesses (the ADC's own TZSC gate aside; the
 firmware fixtures below program legal attributes and do not depend on this),
 dual-ADC DMA
-(`CCR.MDMA`), DMA requests from other peripherals.
+(`CCR.MDMA`), DMA requests from peripherals other than the ADC and the SPI
+([spi-dma-requests.md](spi-dma-requests.md)).
 
 ## Tests
 

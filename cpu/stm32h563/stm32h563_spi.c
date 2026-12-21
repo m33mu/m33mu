@@ -4,6 +4,7 @@
  */
 #include "stm32h563/stm32h563_spi.h"
 #include "stm32_spi.h"
+#include "stm32h5_mmio.h"
 
 static struct stm32_spi_state g_spi;
 
@@ -18,6 +19,10 @@ static const mm_u32 g_bases_sec[] = {
 static const int g_irq_map[] = { 55, 56, 57, 82, 83, 84 };
 static const char *const g_names[] = { "SPI1", "SPI2", "SPI3", "SPI4", "SPI5", "SPI6" };
 
+/* RM0481 Table "Programmed GPDMA1/2 request". */
+static const int g_dma_rx[] = { 6, 8, 10, 47, 49, 51 };
+static const int g_dma_tx[] = { 7, 9, 11, 48, 50, 52 };
+
 static const struct stm32_spi_config g_cfg = {
     g_bases,
     g_bases_sec,
@@ -25,7 +30,11 @@ static const struct stm32_spi_config g_cfg = {
     g_names,
     sizeof(g_bases) / sizeof(g_bases[0]),
     MM_TRUE,
-    MM_FALSE
+    MM_TRUE,
+    g_dma_rx,
+    g_dma_tx,
+    stm32h5_dma_request,
+    stm32h5_dma_bind
 };
 
 void mm_stm32h563_spi_init(struct mmio_bus *bus, struct mm_nvic *nvic)

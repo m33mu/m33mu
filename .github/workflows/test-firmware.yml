@@ -36,6 +36,16 @@ jobs:
         run: cmake --build build --target firmware-build
       - name: Run STM32H5 firmware test (SPI peripherals selection)
         run: build/m33mu tests/firmware/test-stm32h563/app.bin --spiflash:SPI1:file=/tmp/flash.bin:size=4096:mmap=0x60000000:cs=PB0 --tpm:SPI1:cs=PB1 --uart-stdout --expect-bkpt 0x7f --timeout 60 --quit-on-faults
+      - name: Run STM32H5 SPI DMA firmware tests
+        # SPI1 through GPDMA1 against an SPI NOR: full duplex, transmit-only,
+        # receive-only and a circular receive stopped by CSUSP.
+        run: |
+          for t in stm32h5f4 stm32h563 stm32h533; do
+            rm -f /tmp/spi-dma-flash.bin
+            build/m33mu --cpu $t tests/firmware/test-$t-spi-dma/app.bin \
+              --spiflash:SPI1:file=/tmp/spi-dma-flash.bin:size=4096:cs=PB0 \
+              --uart-stdout --expect-bkpt 0x7f --timeout 60 --quit-on-faults
+          done
       - name: Run STM32H5 dual-bank firmware test
         run: build/m33mu tests/firmware/test-stm32h563-dualbank/app.bin tests/firmware/test-stm32h563-dualbank/app.bin:0x100000 --dualbank --expect-bkpt 0x7f --timeout 60 --uart-stdout --quit-on-faults
       - name: Run STM32H5F4 dual-bank firmware test

@@ -24,7 +24,11 @@ static const struct stm32_spi_config g_cfg = {
     0,
     sizeof(g_bases) / sizeof(g_bases[0]),
     MM_FALSE,
-    MM_FALSE
+    MM_FALSE,
+    0,
+    0,
+    0,
+    0
 };
 
 void mm_stm32l552_spi_init(struct mmio_bus *bus, struct mm_nvic *nvic)
