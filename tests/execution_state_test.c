@@ -7,6 +7,7 @@
 #include "m33mu/exc_return.h"
 #include "m33mu/gpio.h"
 #include "m33mu/signal.h"
+#include "m33mu/timer.h"
 #include "m33mu/vector.h"
 
 static char target_setup_order[16];
@@ -122,6 +123,35 @@ static void test_adc_init(struct mmio_bus *bus, struct mm_nvic *nvic)
 static mm_u64 g_adc_event;
 static mm_u64 test_adc_cycles_until_event(void) { return g_adc_event; }
 
+static mm_u64 g_backup_event;
+static mm_u64 g_backup_ticks;
+static void test_backup_power_on(void) { note_target_setup('F'); }
+static void test_backup_power_cycle(mm_u64 off_seconds)
+{ (void)off_seconds; note_target_setup('G'); }
+static void test_backup_set_time(const struct mm_rtc_time *t)
+{ (void)t; note_target_setup('H'); }
+static void test_backup_reset(void) { note_target_setup('I'); }
+static void test_backup_init(struct mmio_bus *bus, struct mm_nvic *nvic)
+{ (void)bus; (void)nvic; note_target_setup('J'); }
+static void test_backup_tick(mm_u64 cycles) { g_backup_ticks += cycles; }
+static mm_u64 test_backup_cycles_until_event(void) { return g_backup_event; }
+static mm_bool test_backup_save(struct mm_snapshot_writer *w)
+{ (void)w; return MM_TRUE; }
+static mm_bool test_backup_load(struct mm_snapshot_reader *r)
+{ (void)r; return MM_TRUE; }
+
+static const struct mm_target_backup_ops test_backup_ops = {
+    test_backup_power_on,
+    test_backup_power_cycle,
+    test_backup_set_time,
+    test_backup_reset,
+    test_backup_init,
+    test_backup_tick,
+    test_backup_cycles_until_event,
+    test_backup_save,
+    test_backup_load
+};
+
 static mm_bool test_fpu_allowed(const struct mm_cpu *cpu,
                                 const struct mm_scs *scs)
 {
@@ -164,6 +194,73 @@ static int test_target_setup_order(void)
     }
     mm_execution_state_destroy(&state);
     return 0;
+}
+
+static mm_bool backup_dispatch_ok(struct mm_execution_state *state)
+{
+    state->target.timer_reset = test_timer_reset;
+    state->target.timer_init = test_timer_init;
+    state->target.adc_reset = test_adc_reset;
+    state->target.adc_init = test_adc_init;
+    state->target.backup = 0;
+    target_setup_count = 0u;
+    g_backup_ticks = 0u;
+    mm_execution_state_reset_soc(state);
+    mm_execution_state_init_target_devices(state);
+    mm_timer_tick(&state->target, 3u);
+    if (target_setup_count != 4u ||
+        memcmp(target_setup_order, "1D8E", 4u) != 0 ||
+        g_backup_ticks != 0u ||
+        mm_timer_adc_cycles_until_event(&state->target) != (mm_u64)-1 ||
+        mm_timer_adc_cycles_until_event(0) != (mm_u64)-1) {
+        return MM_FALSE;
+    }
+
+    state->target.backup = &test_backup_ops;
+    target_setup_count = 0u;
+    mm_execution_state_reset_soc(state);
+    mm_execution_state_init_target_devices(state);
+    mm_execution_state_advance_cycles(state, 0u, 7u, MM_FALSE, 0u);
+    mm_timer_tick(&state->target, 5u);
+    if (target_setup_count != 6u ||
+        memcmp(target_setup_order, "1DI8EJ", 6u) != 0 ||
+        g_backup_ticks != 12u) {
+        return MM_FALSE;
+    }
+
+    g_backup_event = 40u;
+    if (mm_timer_adc_cycles_until_event(&state->target) != 40u ||
+        mm_execution_state_cycles_until_wake(state, 0u, 0u) != 40u) {
+        return MM_FALSE;
+    }
+    state->target.adc_cycles_until_event = test_adc_cycles_until_event;
+    g_adc_event = 30u;
+    if (mm_timer_adc_cycles_until_event(&state->target) != 30u) {
+        return MM_FALSE;
+    }
+    g_adc_event = 50u;
+    if (mm_timer_adc_cycles_until_event(&state->target) != 40u) {
+        return MM_FALSE;
+    }
+    g_backup_event = (mm_u64)-1;
+    if (mm_timer_adc_cycles_until_event(&state->target) != 50u) {
+        return MM_FALSE;
+    }
+    state->target.backup = 0;
+    return mm_timer_adc_cycles_until_event(&state->target) == 50u ?
+        MM_TRUE : MM_FALSE;
+}
+
+static int test_target_backup_dispatch(void)
+{
+    struct mm_execution_state state;
+    mm_bool ok;
+    if (!mm_execution_state_init(&state)) {
+        return 1;
+    }
+    ok = backup_dispatch_ok(&state);
+    mm_execution_state_destroy(&state);
+    return ok ? 0 : 1;
 }
 
 static int test_session_poll_quantum(void)
@@ -1203,6 +1300,10 @@ int main(void)
     }
     if (test_target_setup_order() != 0) {
         fprintf(stderr, "execution_state_test: target setup ordering failed\n");
+        return 1;
+    }
+    if (test_target_backup_dispatch() != 0) {
+        fprintf(stderr, "execution_state_test: backup domain dispatch failed\n");
         return 1;
     }
     if (test_session_target_registration() != 0) {

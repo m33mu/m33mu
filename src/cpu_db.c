@@ -29,6 +29,7 @@
 #include "stm32h563/stm32h563_spi.h"
 #include "stm32h5_eth.h"
 #include "stm32h5_adc.h"
+#include "stm32h5_backup.h"
 #include "stm32h563/cpu_config.h"
 #include "stm32n657/stm32n657_mmio.h"
 #include "stm32n657/stm32n657_usart.h"
@@ -144,7 +145,8 @@ static const struct mm_cpu_entry cpu_table[] = {
             STM32H563_ADC_INIT,
             STM32H563_ADC_RESET,
             STM32H563_ADC_TICK,
-            STM32H563_ADC_CYCLES_UNTIL_EVENT
+            STM32H563_ADC_CYCLES_UNTIL_EVENT,
+            STM32H563_BACKUP
         }
     },
     {
@@ -190,7 +192,8 @@ static const struct mm_cpu_entry cpu_table[] = {
             STM32H533_ADC_INIT,
             STM32H533_ADC_RESET,
             STM32H533_ADC_TICK,
-            STM32H533_ADC_CYCLES_UNTIL_EVENT
+            STM32H533_ADC_CYCLES_UNTIL_EVENT,
+            STM32H533_BACKUP
         }
     },
     {
@@ -236,7 +239,8 @@ static const struct mm_cpu_entry cpu_table[] = {
             STM32H5F4_ADC_INIT,
             STM32H5F4_ADC_RESET,
             STM32H5F4_ADC_TICK,
-            STM32H5F4_ADC_CYCLES_UNTIL_EVENT
+            STM32H5F4_ADC_CYCLES_UNTIL_EVENT,
+            STM32H5F4_BACKUP
         }
     },
     {
@@ -274,6 +278,7 @@ static const struct mm_cpu_entry cpu_table[] = {
             STM32U585_TIMER_INIT,
             STM32U585_TIMER_RESET,
             STM32U585_TIMER_TICK,
+            0,
             0,
             0,
             0,
@@ -328,6 +333,7 @@ static const struct mm_cpu_entry cpu_table[] = {
             0,
             0,
             0,
+            0,
             0
         }
     },
@@ -366,6 +372,7 @@ static const struct mm_cpu_entry cpu_table[] = {
             MCXW71C_TIMER_INIT,
             MCXW71C_TIMER_RESET,
             MCXW71C_TIMER_TICK,
+            0,
             0,
             0,
             0,
@@ -420,6 +427,7 @@ static const struct mm_cpu_entry cpu_table[] = {
             0,
             0,
             0,
+            0,
             0
         }
     },
@@ -458,6 +466,7 @@ static const struct mm_cpu_entry cpu_table[] = {
             NRF5340_TIMER_INIT,
             NRF5340_TIMER_RESET,
             NRF5340_TIMER_TICK,
+            0,
             0,
             0,
             0,
@@ -512,6 +521,7 @@ static const struct mm_cpu_entry cpu_table[] = {
             0,
             0,
             0,
+            0,
             0
         }
     },
@@ -558,6 +568,7 @@ static const struct mm_cpu_entry cpu_table[] = {
             0,
             0,
             0,
+            0,
             0
         }
     },
@@ -596,6 +607,7 @@ static const struct mm_cpu_entry cpu_table[] = {
             LPC55S69_TIMER_INIT,
             LPC55S69_TIMER_RESET,
             LPC55S69_TIMER_TICK,
+            0,
             0,
             0,
             0,
@@ -650,6 +662,7 @@ static const struct mm_cpu_entry cpu_table[] = {
             0,
             0,
             0,
+            0,
             0
         }
     },
@@ -689,6 +702,7 @@ static const struct mm_cpu_entry cpu_table[] = {
             M2354_TIMER_RESET,
             M2354_TIMER_TICK,
             M2354_TZ_ATTR,
+            0,
             0,
             0,
             0,
@@ -742,6 +756,7 @@ static const struct mm_cpu_entry cpu_table[] = {
             0,
             0,
             0,
+            0,
             0
         }
     },
@@ -780,6 +795,7 @@ static const struct mm_cpu_entry cpu_table[] = {
             RW612_TIMER_INIT,
             RW612_TIMER_RESET,
             RW612_TIMER_TICK,
+            0,
             0,
             0,
             0,
@@ -829,6 +845,7 @@ static const struct mm_cpu_entry cpu_table[] = {
             0,
             IMXRT700_MC_OPS,
             IMXRT700_BOOT_RESOLVE,
+            0,
             0,
             0,
             0,

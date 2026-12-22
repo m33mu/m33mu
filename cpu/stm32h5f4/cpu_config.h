@@ -48,8 +48,7 @@ static const struct mm_ram_region STM32H5F4_RAM_REGIONS[] = {
     { 0x30040000u, 0x20040000u, 0x00020000u, 1, 0u }, /* SRAM2 128 KB */
     { 0x30060000u, 0x20060000u, 0x00060000u, 2, 0u }, /* SRAM3 384 KB */
     { 0x300C0000u, 0x200C0000u, 0x00060000u, 3, 0u }, /* SRAM4 384 KB */
-    { 0x30120000u, 0x20120000u, 0x00060000u, 4, 0u }, /* SRAM5 384 KB */
-    { 0x50036400u, 0x40036400u, 0x00001000u, -1, 0u } /* BKPSRAM 4 KB */
+    { 0x30120000u, 0x20120000u, 0x00060000u, 4, 0u }  /* SRAM5 384 KB */
 };
 
 #define STM32H5F4_RAM_REGION_COUNT (sizeof(STM32H5F4_RAM_REGIONS) / sizeof(STM32H5F4_RAM_REGIONS[0]))
@@ -78,6 +77,7 @@ static const struct mm_ram_region STM32H5F4_RAM_REGIONS[] = {
 #define STM32H5F4_ADC_RESET              stm32h5_adc_reset
 #define STM32H5F4_ADC_TICK               stm32h5_adc_tick
 #define STM32H5F4_ADC_CYCLES_UNTIL_EVENT stm32h5_adc_cycles_until_event
+#define STM32H5F4_BACKUP      (&stm32h5_backup_h5f4)
 #define STM32H5F4_TZ_ATTR     mm_stm32h5f4_tz_attr_for_addr
 
 #define STM32H5F4_FLAGS (MM_TARGET_FLAG_NVM_WRITEONCE | MM_TARGET_FLAG_FPU)
