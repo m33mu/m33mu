@@ -1002,6 +1002,24 @@ mm_bool stm32h5_mpcbb_any_nonsecure(void)
     return MM_FALSE;
 }
 
+void stm32h5_sram2_erase(void)
+{
+    struct mm_memmap *map = flash_ctl.map;
+    mm_u32 i;
+    mm_u32 off;
+    if (map == 0) {
+        return;
+    }
+    for (i = 0; i < map->ram_region_count; ++i) {
+        if (map->ram_regions[i].mpcbb_index != 1) {
+            continue;
+        }
+        for (off = 0; off < map->ram_regions[i].size; off += 4u) {
+            (void)mm_memmap_write_ram_raw(map, map->ram_regions[i].base_s + off, 4u, 0u);
+        }
+    }
+}
+
 enum mm_sec_state stm32h5_access_sec(mm_u32 addr)
 {
     if (mmio_active_sec() == MM_NONSECURE) {
