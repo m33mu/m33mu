@@ -6,6 +6,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include "m33mu/spiflash.h"
+#include "m33mu/nor_array.h"
 #include "m33mu/spi_bus.h"
 #include "m33mu/mmio.h"
 #include "m33mu/mem_prot.h"
@@ -25,8 +26,7 @@ enum spiflash_state {
 
 struct mm_spiflash {
     int bus;
-    mm_u32 size;
-    mm_u8 *data;
+    struct mm_nor_array nor;
     mm_bool locked;
     mm_bool write_enable;
     mm_u8 status_bp; /* block protection bits (BP2..BP0) */
@@ -40,8 +40,6 @@ struct mm_spiflash {
     enum spiflash_state state;
     mm_bool mmap;
     mm_u32 mmap_base;
-    char path[256];
-    mm_bool dirty;
     mm_bool cs_valid;
     mm_u32 cs_mask;
     int cs_bank;
@@ -73,55 +71,6 @@ static mm_bool spiflash_trace_enabled(void)
         init = MM_TRUE;
     }
     return enabled;
-}
-
-static void spiflash_sync(struct mm_spiflash *flash)
-{
-    FILE *f;
-    if (flash == 0 || !flash->dirty) {
-        return;
-    }
-    f = fopen(flash->path, "wb");
-    if (f == 0) {
-        fprintf(stderr, "spiflash: failed to open %s for write\n", flash->path);
-        return;
-    }
-    if (flash->size > 0u) {
-        size_t n = fwrite(flash->data, 1u, (size_t)flash->size, f);
-        if (n != (size_t)flash->size) {
-            fprintf(stderr, "spiflash: short write for %s\n", flash->path);
-        }
-    }
-    fclose(f);
-    flash->dirty = MM_FALSE;
-}
-
-static mm_bool spiflash_load(struct mm_spiflash *flash)
-{
-    FILE *f;
-    size_t n = 0;
-    if (flash == 0 || flash->size == 0u) {
-        return MM_FALSE;
-    }
-    flash->data = (mm_u8 *)malloc((size_t)flash->size);
-    if (flash->data == 0) {
-        fprintf(stderr, "spiflash: out of memory\n");
-        return MM_FALSE;
-    }
-    memset(flash->data, 0xFF, (size_t)flash->size);
-    f = fopen(flash->path, "rb");
-    if (f != 0) {
-        n = fread(flash->data, 1u, (size_t)flash->size, f);
-        fclose(f);
-        if (n < (size_t)flash->size) {
-            flash->dirty = MM_TRUE;
-            spiflash_sync(flash);
-        }
-        return MM_TRUE;
-    }
-    flash->dirty = MM_TRUE;
-    spiflash_sync(flash);
-    return MM_TRUE;
 }
 
 static void spiflash_set_locked(struct mm_spiflash *flash, mm_bool locked)
@@ -226,49 +175,8 @@ static mm_u8 spiflash_status(const struct mm_spiflash *flash)
 
 static void spiflash_erase_range(struct mm_spiflash *flash, mm_u32 addr, mm_u32 size)
 {
-    mm_u32 end;
-    if (flash == 0 || flash->data == 0 || size == 0u) {
-        return;
-    }
-    end = addr + size;
-    if (end < addr) {
-        return;
-    }
-    if (addr >= flash->size) {
-        return;
-    }
-    if (end > flash->size) {
-        end = flash->size;
-    }
-    memset(flash->data + addr, 0xFF, (size_t)(end - addr));
-    flash->dirty = MM_TRUE;
-    spiflash_sync(flash);
-}
-
-static mm_u8 spiflash_read_byte(const struct mm_spiflash *flash, mm_u32 addr)
-{
-    if (flash == 0 || flash->data == 0 || flash->size == 0u) {
-        return 0xFFu;
-    }
-    return flash->data[addr % flash->size];
-}
-
-/* Derive the JEDEC capacity byte (log2 of size) from the backing image. */
-static mm_u8 spiflash_capacity_byte(const struct mm_spiflash *flash)
-{
-    mm_u32 sz;
-    mm_u8 code;
-
-    if (flash == 0 || flash->size == 0u) {
-        return 0u;
-    }
-    sz = flash->size;
-    code = 0u;
-    while (sz > 1u) {
-        sz >>= 1;
-        code++;
-    }
-    return code;
+    mm_nor_array_erase(&flash->nor, addr, size);
+    mm_nor_array_sync(&flash->nor);
 }
 
 static mm_u8 spiflash_bus_xfer(void *opaque, mm_u8 out)
@@ -343,7 +251,7 @@ mm_u8 mm_spiflash_xfer(struct mm_spiflash *flash, mm_u8 out)
             flash->addr_need = (out == 0xC7 || out == 0x60) ? 0 : 3;
             if (flash->addr_need == 0) {
                 if (flash->write_enable) {
-                    spiflash_erase_range(flash, 0, flash->size);
+                    spiflash_erase_range(flash, 0, flash->nor.size);
                     flash->write_enable = MM_FALSE;
                 }
                 return 0xFFu;
@@ -398,7 +306,7 @@ mm_u8 mm_spiflash_xfer(struct mm_spiflash *flash, mm_u8 out)
              * can derive the real geometry of the backing image. */
             if (flash->addr == 0) resp = 0xC2u;
             else if (flash->addr == 1) resp = 0x20u;
-            else resp = spiflash_capacity_byte(flash);
+            else resp = mm_nor_array_log2(flash->nor.size);
             flash->addr++;
             return resp;
         }
@@ -406,25 +314,18 @@ mm_u8 mm_spiflash_xfer(struct mm_spiflash *flash, mm_u8 out)
             flash->dummy_left--;
             return 0xFFu;
         }
-        resp = spiflash_read_byte(flash, flash->addr);
+        resp = mm_nor_array_read(&flash->nor, flash->addr);
         flash->addr++;
         return resp;
-    case SPIFLASH_PP: {
-        if (flash->write_enable && flash->data != 0) {
-            mm_u32 idx = flash->addr % flash->size;
-            mm_u8 cur = flash->data[idx];
-            mm_u8 next = (mm_u8)(cur & out);
-            if (next != cur) {
-                flash->data[idx] = next;
-                flash->dirty = MM_TRUE;
-            }
+    case SPIFLASH_PP:
+        if (flash->write_enable) {
+            mm_nor_array_program(&flash->nor, flash->addr, out);
         }
         flash->addr++;
         if ((flash->addr & ~(SPIFLASH_PAGE_SIZE - 1u)) != flash->page_base) {
             flash->addr = flash->page_base;
         }
         return 0xFFu;
-    }
     case SPIFLASH_STATUS_READ:
         return spiflash_status(flash);
     case SPIFLASH_STATUS_WRITE:
@@ -445,8 +346,8 @@ void mm_spiflash_cs_deassert(struct mm_spiflash *flash)
     if (flash == 0) {
         return;
     }
-    if (flash->state == SPIFLASH_PP && flash->dirty) {
-        spiflash_sync(flash);
+    if (flash->state == SPIFLASH_PP) {
+        mm_nor_array_sync(&flash->nor);
     }
     if (flash->cmd == 0x02) {
         flash->write_enable = MM_FALSE;
@@ -481,7 +382,7 @@ static mm_u8 spiflash_read_byte_decrypt(const struct mm_spiflash *flash,
     mm_u32 i;
 
     if (g_decrypt_fn == 0) {
-        return spiflash_read_byte(flash, offset);
+        return mm_nor_array_read(&flash->nor, offset);
     }
 
     /* Build the absolute mmap address for the decrypt hook */
@@ -490,8 +391,8 @@ static mm_u8 spiflash_read_byte_decrypt(const struct mm_spiflash *flash,
     /* Fetch aligned 16-byte block from flash */
     block_off = offset & ~0xFu;
     for (i = 0u; i < 16u; i++) {
-        if (block_off + i < flash->size) {
-            block[i] = spiflash_read_byte(flash, block_off + i);
+        if (block_off + i < flash->nor.size) {
+            block[i] = mm_nor_array_read(&flash->nor, block_off + i);
         } else {
             block[i] = 0xFFu;
         }
@@ -501,7 +402,7 @@ static mm_u8 spiflash_read_byte_decrypt(const struct mm_spiflash *flash,
     if (g_decrypt_fn(g_decrypt_opaque, byte_addr & ~0xFu, block)) {
         return block[offset & 0xFu];
     }
-    return spiflash_read_byte(flash, offset);
+    return mm_nor_array_read(&flash->nor, offset);
 }
 
 static mm_bool spiflash_mmio_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 *value_out)
@@ -514,7 +415,7 @@ static mm_bool spiflash_mmio_read(void *opaque, mm_u32 offset, mm_u32 size_bytes
     if (mm_spiflash_is_locked(flash)) {
         return MM_FALSE;
     }
-    if (offset + size_bytes > flash->size) {
+    if (offset + size_bytes > flash->nor.size) {
         return MM_FALSE;
     }
     if (size_bytes == 1u) {
@@ -637,9 +538,8 @@ mm_bool mm_spiflash_register_cfg(const struct mm_spiflash_cfg *cfg)
     flash = &g_spiflash[g_spiflash_count++];
     memset(flash, 0, sizeof(*flash));
     flash->bus = cfg->bus;
-    flash->size = cfg->size;
-    if (flash->size == 0u || (flash->size & (flash->size - 1u)) != 0u) {
-        fprintf(stderr, "spiflash: size 0x%x is not a power of two; rejecting\n", flash->size);
+    if (cfg->size == 0u || (cfg->size & (cfg->size - 1u)) != 0u) {
+        fprintf(stderr, "spiflash: size 0x%x is not a power of two; rejecting\n", cfg->size);
         g_spiflash_count--;
         return MM_FALSE;
     }
@@ -650,28 +550,22 @@ mm_bool mm_spiflash_register_cfg(const struct mm_spiflash_cfg *cfg)
     flash->cs_mask = (cfg->cs_valid && cfg->cs_pin >= 0) ? (1u << (mm_u32)cfg->cs_pin) : 0u;
     flash->cs_pin = cfg->cs_pin;
     flash->cs_level = 1u;
-    {
-        size_t n = strlen(cfg->path);
-        if (n >= sizeof(flash->path)) {
-            n = sizeof(flash->path) - 1u;
-        }
-        memcpy(flash->path, cfg->path, n);
-        flash->path[n] = '\0';
-    }
-    if (!spiflash_load(flash)) {
+    if (!mm_nor_array_open(&flash->nor, cfg->path, cfg->size, "spiflash")) {
         return MM_FALSE;
     }
+    /* --boot spiflash loads images through mm_spiflash_get_storage, unmarked. */
+    flash->nor.whole_image = MM_TRUE;
     if (flash->mmap) {
         printf("[SPI_FLASH] SPI%d attached file=%s size=%lu mmap=0x%08lx\n",
                flash->bus,
-               flash->path,
-               (unsigned long)flash->size,
+               flash->nor.path,
+               (unsigned long)flash->nor.size,
                (unsigned long)flash->mmap_base);
     } else {
         printf("[SPI_FLASH] SPI%d attached file=%s size=%lu\n",
                flash->bus,
-               flash->path,
-               (unsigned long)flash->size);
+               flash->nor.path,
+               (unsigned long)flash->nor.size);
     }
     if (flash->cs_valid) {
         printf("[SPI_FLASH] SPI%d CS= P%c%d\n",
@@ -716,9 +610,7 @@ void mm_spiflash_shutdown_all(void)
     size_t i;
     for (i = 0; i < g_spiflash_count; ++i) {
         printf("[SPI_FLASH] SPI%d disconnected\n", g_spiflash[i].bus);
-        spiflash_sync(&g_spiflash[i]);
-        free(g_spiflash[i].data);
-        g_spiflash[i].data = 0;
+        mm_nor_array_close(&g_spiflash[i].nor);
     }
     g_spiflash_count = 0;
 }
@@ -737,13 +629,13 @@ mm_bool mm_spiflash_get_info(size_t index, struct mm_spiflash_info *out)
     flash = &g_spiflash[index];
     memset(out, 0, sizeof(*out));
     out->bus = flash->bus;
-    out->size = flash->size;
+    out->size = flash->nor.size;
     out->mmap = flash->mmap;
     out->mmap_base = flash->mmap_base;
     out->cs_valid = flash->cs_valid;
     out->cs_bank = flash->cs_bank;
     out->cs_pin = flash->cs_pin;
-    snprintf(out->path, sizeof(out->path), "%s", flash->path);
+    snprintf(out->path, sizeof(out->path), "%s", flash->nor.path);
     return MM_TRUE;
 }
 
@@ -754,8 +646,8 @@ mm_bool mm_spiflash_get_storage(size_t index, mm_u8 **data_out, size_t *size_out
         return MM_FALSE;
     }
     flash = &g_spiflash[index];
-    *data_out = flash->data;
-    *size_out = flash->size;
+    *data_out = flash->nor.data;
+    *size_out = flash->nor.size;
     return MM_TRUE;
 }
 
@@ -769,7 +661,7 @@ void mm_spiflash_register_mmap_regions(struct mmio_bus *bus)
         if (!flash->mmap) continue;
         memset(&reg, 0, sizeof(reg));
         reg.base = flash->mmap_base;
-        reg.size = flash->size;
+        reg.size = flash->nor.size;
         reg.opaque = flash;
         reg.read = spiflash_mmio_read;
         reg.write = spiflash_mmio_write;
@@ -777,7 +669,7 @@ void mm_spiflash_register_mmap_regions(struct mmio_bus *bus)
             fprintf(stderr, "[SPI_FLASH] failed to register mmap region SPI%d @0x%08lx size=%lu\n",
                     flash->bus,
                     (unsigned long)flash->mmap_base,
-                    (unsigned long)flash->size);
+                    (unsigned long)flash->nor.size);
         }
     }
 }
@@ -789,11 +681,11 @@ void mm_spiflash_register_prot_regions(struct mm_prot_ctx *prot)
     for (i = 0; i < g_spiflash_count; ++i) {
         struct mm_spiflash *flash = &g_spiflash[i];
         if (!flash->mmap) continue;
-        if (!mm_prot_add_region(prot, flash->mmap_base, flash->size,
+        if (!mm_prot_add_region(prot, flash->mmap_base, flash->nor.size,
                                 MM_PROT_PERM_READ | MM_PROT_PERM_EXEC, MM_SECURE)) {
             fprintf(stderr, "[SPI_FLASH] failed to add prot region SPI%d (S)\n", flash->bus);
         }
-        if (!mm_prot_add_region(prot, flash->mmap_base, flash->size,
+        if (!mm_prot_add_region(prot, flash->mmap_base, flash->nor.size,
                                 MM_PROT_PERM_READ | MM_PROT_PERM_EXEC, MM_NONSECURE)) {
             fprintf(stderr, "[SPI_FLASH] failed to add prot region SPI%d (NS)\n", flash->bus);
         }
