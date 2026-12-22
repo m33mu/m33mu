@@ -141,6 +141,7 @@ void stm32h5_watchdog_tick(mm_u64 cycles);
 /* Cycles until a watchdog interrupt or reset, (mm_u64)-1 if none runs. */
 mm_u64 stm32h5_watchdog_cycles_until_event(void);
 mm_bool stm32h5_iwdg_running(void);
+void stm32h5_sram2_erase(void);
 /* Timer output OCx of TIM2+tim (ch 1..4) onto the pins carrying it. */
 void mm_stm32h5_timer_output(mm_u32 tim, int ch, mm_u8 level, mm_u64 cycles_ahead);
 mm_bool stm32h5_mpcbb_block_secure(int bank, mm_u32 block_index);

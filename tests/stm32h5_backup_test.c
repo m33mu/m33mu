@@ -487,6 +487,41 @@ static int test_vswrst(void)
     return 0;
 }
 
+static int test_vswrst_sram2(void)
+{
+    const mm_bool erased = g_part->bdcr_reset == 0u;
+    const struct mm_ram_region *r = 0;
+    mm_u32 end;
+    mm_u32 i;
+
+    CHECK(power_on());
+    for (i = 0u; i < g_st.map.ram_region_count; ++i) {
+        if (g_st.map.ram_regions[i].mpcbb_index == 1) {
+            r = &g_st.map.ram_regions[i];
+        }
+    }
+    CHECK(r != 0);
+    end = r->base_s + r->size;
+    wr(r->base_s - 4u, 1u);
+    wr(r->base_s, 2u);
+    wr(end - 4u, 3u);
+    wr(end, 4u);
+    CHECK(rd(r->base_s) == 2u && rd(end - 4u) == 3u);
+
+    set_bits(RCC_BDCR, VSWRST);
+    CHECK(rd(r->base_s) == 2u && rd(end - 4u) == 3u);
+    unlock();
+    set_bits(RCC_BDCR, VSWRST);
+    CHECK(rd(r->base_s) == (erased ? 0u : 2u) && rd(end - 4u) == (erased ? 0u : 3u));
+    CHECK(rd(r->base_s - 4u) == 1u && rd(end) == 4u);
+
+    wr(r->base_s, 5u);
+    set_bits(RCC_BDCR, VSWRST);
+    clear_bits(RCC_BDCR, VSWRST);
+    CHECK(rd(r->base_s) == 5u);
+    return 0;
+}
+
 static int test_bdcr_rules(void)
 {
     CHECK(power_on());
@@ -1029,6 +1064,7 @@ int main(void)
         { "dbp", test_dbp },
         { "system_reset", test_system_reset },
         { "vswrst", test_vswrst },
+        { "vswrst_sram2", test_vswrst_sram2 },
         { "bdcr_rules", test_bdcr_rules },
         { "rtcclk", test_rtcclk },
         { "clock_gates", test_clock_gates },

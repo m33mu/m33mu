@@ -96,12 +96,14 @@
 #define WARN_LSE_MODE    (1u << 1)
 #define WARN_MPCWM_NS    (1u << 2)
 #define WARN_MPCWM_S     (1u << 3)
+#define WARN_SRAM2       (1u << 4)
 
 struct backup_part {
     mm_u32 bdcr_reset;
     mm_u32 bdcr_free;           /* writable with DBP = 0 */
     mm_u32 sram_size;
     mm_bool digital_bypass;     /* LSE bypass for the RTC: digital only, else analog only */
+    mm_bool erases_sram2;       /* VSWRST erratum: ES0565 2.2.14, ES0621 2.2.6 */
     const struct stm32_tamp_soc *tamp;
     mm_u64 (*timers_until_event)(void);
 };
@@ -369,6 +371,10 @@ static void domain_reset(void)
     stm32_tamp_backup_reset(&g_bkp.tamp);
     sram_erase();
     g_bkp.pwr_bdcr &= PWR_VBE;
+    if (g_bkp.part->erases_sram2) {
+        backup_warn(WARN_SRAM2, "VSWRST also erases SRAM2 on this part (errata ES0565, ES0621)");
+        stm32h5_sram2_erase();
+    }
 }
 
 static void check_lse_bypass(void)
@@ -381,7 +387,8 @@ static void check_lse_bypass(void)
         }
     } else if ((g_bkp.bdcr & mode) == mode &&
                (g_bkp.bdcr & (BDCR_RTCEN | BDCR_RTCSEL)) == (BDCR_RTCEN | BDCR_SEL_LSE)) {
-        backup_warn(WARN_LSE_MODE, "a digital LSE bypass cannot clock the RTC on this part");
+        backup_warn(WARN_LSE_MODE, "digital LSE bypass for the RTC: "
+                    "RM0481 asks for the analog mode, errata ES0565 and ES0621 for the digital one");
     }
 }
 
@@ -567,15 +574,15 @@ static const struct stm32_tamp_soc g_tamp_soc_h5f4 = {
 };
 
 static const struct backup_part g_h563 = {
-    0u, 0x0F000000u, 0x1000u, MM_FALSE, &g_tamp_soc, mm_stm32h563_timers_cycles_until_event
+    0u, 0x0F000000u, 0x1000u, MM_FALSE, MM_TRUE, &g_tamp_soc, mm_stm32h563_timers_cycles_until_event
 };
 
 static const struct backup_part g_h533 = {
-    0u, 0x0F000000u, 0x800u, MM_FALSE, &g_tamp_soc, mm_stm32h533_timers_cycles_until_event
+    0u, 0x0F000000u, 0x800u, MM_FALSE, MM_TRUE, &g_tamp_soc, mm_stm32h533_timers_cycles_until_event
 };
 
 static const struct backup_part g_h5f4 = {
-    0x88u, 0x0C000000u, 0x1000u, MM_TRUE, &g_tamp_soc_h5f4, mm_stm32h5f4_timers_cycles_until_event
+    0x88u, 0x0C000000u, 0x1000u, MM_TRUE, MM_FALSE, &g_tamp_soc_h5f4, mm_stm32h5f4_timers_cycles_until_event
 };
 
 static void backup_power_on(const struct backup_part *part)
