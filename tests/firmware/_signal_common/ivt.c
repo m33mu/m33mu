@@ -19,6 +19,8 @@ void DebugMon_Handler(void)       __attribute__((weak, alias("default_handler"))
 void PendSV_Handler(void)         __attribute__((weak, alias("default_handler")));
 void SysTick_Handler(void)        __attribute__((weak, alias("default_handler")));
 
+void RTC_Handler(void)    __attribute__((weak, alias("default_handler")));
+void RTC_S_Handler(void)  __attribute__((weak, alias("default_handler")));
 void EXTI0_Handler(void)  __attribute__((weak, alias("default_handler")));
 void EXTI1_Handler(void)  __attribute__((weak, alias("default_handler")));
 void EXTI2_Handler(void)  __attribute__((weak, alias("default_handler")));
@@ -50,6 +52,8 @@ const uint32_t vector_table[16 + 150] = {
     [14] = (uint32_t)&PendSV_Handler,
     [15] = (uint32_t)&SysTick_Handler,
     [16 ... 165] = (uint32_t)&default_handler,
+    [16 + 2] = (uint32_t)&RTC_Handler,
+    [16 + 3] = (uint32_t)&RTC_S_Handler,
     /* IRQn = 11+line -> vector_table[16 + 11 + line] = vector_table[27+line] */
     [27] = (uint32_t)&EXTI0_Handler,
     [28] = (uint32_t)&EXTI1_Handler,
