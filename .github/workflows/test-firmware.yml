@@ -325,6 +325,50 @@ jobs:
             --skip-rows 2 --crop-before 0 --rename "CH1 (V)=vin"
           run_signal_test $FW/test-stm32h5f4-signal-gpio-basic /tmp/m33mu-capture.sigc \
             --signal-bind:trace=vin:target=PA5:role=gpio
+      - name: Run STM32H5 RTC and backup domain firmware tests
+        # Run n ends with BKPT 0x70 + n, so a lost backup file cannot pass as a first run.
+        run: |
+          set -euo pipefail
+          run_rtc_test() {
+            local cpu="$1" bkpt="$2"; shift 2
+            build/m33mu --cpu "$cpu" --no-realtime --expect-bkpt "$bkpt" \
+              --timeout 60 --quit-on-faults "$@" \
+              "tests/firmware/test-$cpu-rtc-backup/app.bin"
+          }
+          expect_reject() {
+            local message="$1"; shift
+            if "$@" 2> /tmp/m33mu-rtc-reject.log; then
+              echo "accepted, expected: $message"
+              exit 1
+            fi
+            grep -qF -- "$message" /tmp/m33mu-rtc-reject.log
+          }
+          for t in stm32h5f4 stm32h563 stm32h533; do
+            B=/tmp/m33mu-rtc-$t.bkp
+            rm -f "$B"
+            run_rtc_test $t 0x71 --backup:file="$B"
+            run_rtc_test $t 0x72 --backup:file="$B":off=3600
+            run_rtc_test $t 0x73 --backup:file="$B"
+            run_rtc_test $t 0x74 --rtc:start=2026-03-01T12:00:00
+          done
+          # A refused file, or a run that fails at start-up, leaves the file as it was.
+          B=/tmp/m33mu-rtc-stm32h5f4.bkp
+          CUT=/tmp/m33mu-rtc-cut.bkp
+          KEEP=/tmp/m33mu-rtc-keep.bkp
+          cp "$B" "$KEEP"
+          head -c 100 "$B" > "$CUT"
+          expect_reject "--backup:file: $CUT: truncated" \
+            run_rtc_test stm32h5f4 0x71 --backup:file="$CUT"
+          cmp "$CUT" <(head -c 100 "$KEEP")
+          expect_reject "--backup:file: $B: made for CPU stm32h5f4" \
+            run_rtc_test stm32h563 0x71 --backup:file="$B"
+          cmp "$B" "$KEEP"
+          expect_reject "no-such-image.bin" \
+            build/m33mu --cpu stm32h5f4 --backup:file="$B" --timeout 10 /tmp/no-such-image.bin
+          cmp "$B" "$KEEP"
+          expect_reject "--rtc:start: CPU nrf5340 has no RTC model" \
+            build/m33mu --cpu nrf5340 --rtc:start=2026-03-01T12:00:00 --timeout 10 \
+            tests/firmware/test-nrf5340/app.bin
       - name: Run M2354 firmware tests (Cortex-M23 baseline)
         # First ARMv8-M Baseline target: the console test also covers the
         # Thumb-1 "mov pc, rN" dispatch and the "add sp, rN" frame setup that
