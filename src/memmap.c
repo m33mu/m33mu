@@ -337,6 +337,19 @@ void mm_memmap_set_bus_attr(struct mm_memmap *map, mm_bus_attr_cb fn, void *opaq
     map->bus_attr_opaque = opaque;
 }
 
+enum mm_sec_state mm_memmap_bus_sec(mm_u32 addr)
+{
+    const struct mm_memmap *map = g_current_map;
+
+    if (g_dma_access) {
+        return g_dma_sec;
+    }
+    if (map != 0 && map->bus_attr != 0) {
+        return map->bus_attr(map->bus_attr_opaque, addr);
+    }
+    return mmio_active_sec();
+}
+
 /*
  * Flash TZ filter: reads back zero when the security attribute of the bus
  * transaction does not match the attribution of the target sector.  The
@@ -867,6 +880,7 @@ mm_bool mm_memmap_read8(const struct mm_memmap *map, enum mm_sec_state sec, mm_u
     }
     {
         mm_u32 tmp;
+        mmio_set_active_sec(sec);
         if (mmio_bus_read(&map->mmio, addr, 1u, &tmp)) {
             *value_out = (mm_u8)(tmp & 0xffu);
             return MM_TRUE;
@@ -904,6 +918,7 @@ mm_bool mm_memmap_write8(struct mm_memmap *map, enum mm_sec_state sec, mm_u32 ad
             return MM_TRUE;
         }
     }
+    mmio_set_active_sec(sec);
     if (mm_trace_step_active() &&
         memmap_read_old_bytes(map, sec, addr, 1u, old_bytes, &trace_flags)) {
         mm_trace_log_mem_write(addr, 1u, old_bytes, trace_flags);
