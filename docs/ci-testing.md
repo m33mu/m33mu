@@ -57,7 +57,7 @@ Notes:
 
 By default `m33mu` paces virtual time against the wall clock: it never runs ahead of real time, and a core sleeping in WFI/WFE for one virtual second takes one real second. That keeps it honest towards the outside world (a terminal, a TAP interface, a USB host), but a test suite pays for every delay the firmware waits through.
 
-`--no-realtime` removes the pacing. Instructions run back to back, and a sleeping core jumps straight to its next SysTick deadline, or advances in steps of 200 us of virtual time when no SysTick is armed. A firmware that sleeps ten virtual seconds finishes in a few milliseconds.
+`--no-realtime` removes the pacing. Instructions run back to back, and a sleeping core jumps straight to its next SysTick deadline or RTC interrupt, or advances in steps of 200 us of virtual time when neither is armed. A firmware that sleeps ten virtual seconds finishes in a few milliseconds, and on `stm32h563`, `stm32h533` and `stm32h5f4` one that waits hours for an RTC alarm does too.
 
 What stays the same:
 
@@ -78,6 +78,18 @@ build/m33mu --no-realtime --uart-stdout --expect-bkpt 0x7f --timeout 10 firmware
 ```
 
 `scripts/no-realtime-test.sh` (run by ctest) checks both modes against `tests/firmware/test-no-realtime`.
+
+## `--rtc:start` and `--backup:file`
+
+On `stm32h563`, `stm32h533` and `stm32h5f4`, `--rtc:start` gives the RTC a known date, and `--backup:file` carries the RTC, the backup registers and the backup SRAM from one run to the next. Several runs on one file test what the firmware does after a power loss:
+
+```sh
+rm -f state.bkp
+build/m33mu --cpu stm32h563 --no-realtime --expect-bkpt 0x7f --timeout 60 --backup:file=state.bkp app.bin
+build/m33mu --cpu stm32h563 --no-realtime --expect-bkpt 0x7f --timeout 60 --backup:file=state.bkp:off=3600 app.bin
+```
+
+The second run starts one hour later. A run stopped by `--timeout` does not save the file: it then holds the state of the last system reset or of the previous run. See [CLI usage](cli-usage.md#rtc-and-backup-domain).
 
 ## `--timeout`
 
