@@ -31,6 +31,21 @@ struct mm_nvic;
 struct mm_memmap;
 struct mm_flash_timing;
 struct mm_cpu;
+struct mm_prot_ctx;
+
+#define MM_OCTOSPI_WINDOW_SIZE 0x10000000u
+
+/* Optional OCTOSPI model, driven with the timers (m33mu/timer.h). */
+struct mm_target_octospi_ops {
+    mm_u32 ports;
+    mm_u32 window[2];
+    void (*init)(struct mmio_bus *bus, struct mm_nvic *nvic);
+    void (*reset)(void);
+    void (*tick)(mm_u64 cycles);
+    mm_u64 (*cycles_until_event)(void);
+    /* Adds the window entries; MM_FALSE when the table is full. */
+    mm_bool (*register_prot)(struct mm_prot_ctx *prot);
+};
 
 /* Multicore glue for SoCs with a second Cortex-M core (core_count > 1).
  * The SoC model owns core1's run state and release mechanism; the main loop
@@ -134,6 +149,8 @@ struct mm_target_cfg {
     void (*adc_reset)(void);
     void (*adc_tick)(mm_u64 cycles);
     mm_u64 (*adc_cycles_until_event)(void);
+
+    const struct mm_target_octospi_ops *octospi;
 };
 
 #define MM_TARGET_FLAG_NVM_WRITEONCE (1u << 0)

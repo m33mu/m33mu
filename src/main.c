@@ -76,6 +76,7 @@
 #include "m33mu/execution_exception.h"
 #include "m33mu/system_reset.h"
 #include "m33mu/spiflash.h"
+#include "m33mu/octospi_dev.h"
 #include "m33mu/usbdev.h"
 #include "m33mu/eth_backend.h"
 #include "stm32_crypto.h"
@@ -1998,6 +1999,37 @@ static mm_bool map_ram_offset(const struct mm_target_cfg *cfg, mm_u32 addr, mm_u
         return MM_TRUE;
     }
     return MM_FALSE;
+}
+
+static mm_bool check_octospi_cfgs(const struct mm_target_cfg *target, const char *cpu_name,
+                                  const struct mm_octospi_cfg *cfgs, int count,
+                                  const struct mm_spiflash_cfg *flashes, int flash_count)
+{
+    mm_u32 ports = (target->octospi != 0) ? target->octospi->ports : 0u;
+    mm_u32 w;
+    int i;
+
+    for (i = 0; i < count; ++i) {
+        if ((mm_u32)cfgs[i].port > ports) {
+            fprintf(stderr, "--octospi: CPU %s has no OCTOSPI port %d\n", cpu_name, cfgs[i].port);
+            return MM_FALSE;
+        }
+    }
+    if (count == 0) return MM_TRUE;
+    for (i = 0; i < flash_count; ++i) {
+        mm_u64 lo = flashes[i].mmap_base;
+        mm_u64 hi = lo + flashes[i].size;
+        if (!flashes[i].mmap) continue;
+        for (w = 0; w < ports; ++w) {
+            mm_u64 base = target->octospi->window[w];
+            if (lo < base + MM_OCTOSPI_WINDOW_SIZE && base < hi) {
+                fprintf(stderr, "--spiflash mmap at 0x%08lx overlaps the OCTOSPI window at 0x%08lx\n",
+                        (unsigned long)lo, (unsigned long)base);
+                return MM_FALSE;
+            }
+        }
+    }
+    return MM_TRUE;
 }
 
 static mm_bool map_spiflash_offset(const struct mm_load_targets *targets, mm_u32 addr, mm_u32 *off_out)
@@ -3965,6 +3997,8 @@ int main(int argc, char **argv)
     const char *eth_spec = 0;
     struct mm_spiflash_cfg spiflash_cfgs[8];
     int spiflash_count = 0;
+    struct mm_octospi_cfg octospi_cfgs[MM_OCTOSPI_PORTS];
+    int octospi_count = 0;
 #ifdef M33MU_HAS_LIBTPMS
     struct mm_tpm_tis_cfg tpm_cfgs[4];
     int tpm_count = 0;
@@ -4467,6 +4501,25 @@ int main(int argc, char **argv)
                 return 1;
             }
             spiflash_count++;
+        } else if (strncmp(argv[i], "--octospi:", 10) == 0) {
+            struct mm_octospi_cfg octospi_cfg;
+            const char *reason = "?";
+            int oi;
+            if (!mm_octospi_dev_parse_spec(argv[i] + 10, &octospi_cfg, &reason)) {
+                fprintf(stderr, "invalid octospi spec: %s (%s)\n", argv[i], reason);
+                return 1;
+            }
+            for (oi = 0; oi < octospi_count; ++oi) {
+                if (octospi_cfgs[oi].port == octospi_cfg.port) {
+                    fprintf(stderr, "--octospi: port %d is used twice\n", octospi_cfg.port);
+                    return 1;
+                }
+            }
+            if (octospi_count >= MM_OCTOSPI_PORTS) {
+                fprintf(stderr, "too many octospi configs\n");
+                return 1;
+            }
+            octospi_cfgs[octospi_count++] = octospi_cfg;
         } else if (strcmp(argv[i], "--usb") == 0) {
             opt_usb = MM_TRUE;
         } else if (strncmp(argv[i], "--usb:", 6) == 0) {
@@ -4747,6 +4800,8 @@ int main(int argc, char **argv)
                         "[--boot flash|ram|spiflash] "
                         "[--boot-offset=0xN] "
                         "[--spiflash:SPIx:file=<path>:size=<n>[:mmap=0xaddr][:cs=GPIONAME]] "
+                        "[--octospi:<port>:nor[:size=<n>][:file=<path>][:busy=<percent>]] "
+                        "[--octospi:<port>:psram[:size=<n>][:type=quad|octal]] "
                         "[--usb[:udc=<name>|path=/dev/gadget/<name>]] "
                         "[--tap[:name]] [--vde[:/path/to/vde.ctl]] "
 #ifdef M33MU_HAS_LIBTPMS
@@ -4861,6 +4916,16 @@ int main(int argc, char **argv)
         printf("[CAPSTONE] Cross-checker activated\n");
     }
 
+    if (!check_octospi_cfgs(&execution.target, cpu_name, octospi_cfgs, octospi_count,
+                            spiflash_cfgs, spiflash_count)) {
+        return 1;
+    }
+    for (i = 0; i < octospi_count; ++i) {
+        if (!mm_octospi_dev_register_cfg(&octospi_cfgs[i])) {
+            fprintf(stderr, "failed to register octospi device on port %d\n", octospi_cfgs[i].port);
+            return 1;
+        }
+    }
     for (i = 0; i < spiflash_count; ++i) {
         if (!mm_spiflash_register_cfg(&spiflash_cfgs[i])) {
             fprintf(stderr, "failed to register spiflash for %s\n", spiflash_cfgs[i].path);
@@ -5676,6 +5741,11 @@ int main(int argc, char **argv)
                 }
             }
             mm_spiflash_register_prot_regions(&execution.protection[0]);
+            if (octospi_count > 0 && !execution.target.octospi->register_prot(&execution.protection[0])) {
+                fprintf(stderr, "--octospi: no room for the window protection entries, use fewer --spiflash mmap ranges\n");
+                rc = 1;
+                goto cleanup;
+            }
 
             mm_nvic_init(&execution.cores[0].nvic);
             mm_nvic_set_lines(&execution.cores[0].nvic, execution.target.irq_lines);
@@ -6895,6 +6965,7 @@ cleanup:
         }
     }
     mm_spiflash_shutdown_all();
+    mm_octospi_dev_shutdown_all();
 #ifdef M33MU_HAS_LIBTPMS
     mm_tpm_tis_shutdown_all();
 #endif

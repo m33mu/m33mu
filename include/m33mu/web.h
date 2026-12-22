@@ -242,9 +242,10 @@ enum mm_web_error mm_web_set_breakpoints(struct mm_web_session *session,
 
 /* Attach a simulated bus device using the CLI device syntax without the
  * leading dashes, e.g. "se050:I2C1:addr=0x48", "atecc608:SPI1:cs=PA4",
- * "ta100:SPI1:cs=PB5", "tropic01:SPI2:cs=PB12", "stsafe:I2C2" or
- * "spiflash:SPI1:file=/flash.bin:size=4096:cs=PB0". Devices compiled out of
- * this build return MM_WEB_UNSUPPORTED_TARGET. */
+ * "ta100:SPI1:cs=PB5", "tropic01:SPI2:cs=PB12", "stsafe:I2C2",
+ * "spiflash:SPI1:file=/flash.bin:size=4096:cs=PB0" or
+ * "octospi:1:psram:size=8M". Devices compiled out of this build return
+ * MM_WEB_UNSUPPORTED_TARGET. */
 enum mm_web_error mm_web_attach_device(struct mm_web_session *session,
                                        const char *spec);
 /* Remove every attached device (also done by mm_web_destroy). */
