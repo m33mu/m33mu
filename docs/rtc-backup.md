@@ -17,11 +17,12 @@ Sources, with the short names used below (page numbers are PDF pages):
 |---|---|
 | A | RM0481 Rev 5 (H563/H533): chapter 51 RTC, 52 TAMP, 10 PWR, 11 RCC, 5 GTZC |
 | C | RM0517 Rev 1 (H5F4): chapter 57 RTC, 58 TAMP, 10 PWR, 11 RCC, 5 GTZC |
+| E | Errata ES0565 Rev 9 (H563), ES0621 Rev 3 (H533), ES0639 Rev 1 (H5F4) |
 | HAL | STM32CubeH5 HAL and LL drivers V1.7.0, commit d38485c5 (line numbers of the copy read on 2026-12-22) |
 
 A word diff of the two RTC chapters shows the same registers, reset values and
 procedures, so only the A page is given for the RTC. "Choice" marks model behaviour
-that no source states. The errata sheets were not checked.
+that no source states.
 
 ## Goals and non-goals
 
@@ -63,6 +64,7 @@ limitations".
 | `RCC_BDCR` after a backup-domain reset | 0 | 0 | 0x00000088 | A p590, C p594 |
 | `BDCR` bits that `DBP` does not protect | 27:24, 16 | 27:24, 16 | 27:26 | A p590, C p594 |
 | Backup registers | 32 | 32 | 32 | A p2306, C p2578 |
+| `VSWRST` also erases SRAM2 | yes | yes | no | ES0565 2.2.14, ES0621 2.2.6; not in ES0639 |
 
 Same on all three:
 
@@ -691,6 +693,7 @@ behind both RCC aliases on every part, whatever `rcc_secure_is_alias` says.
 | `PWR_BDCR` BREN, MONEN, VBRS | kept | 0 | kept | 0 |
 | `PWR_BDCR` VBE | kept | kept (A p468, bit note) | kept | 0 |
 | Backup SRAM | kept | erased to 0 | kept if BREN = 1, else pattern | pattern |
+| SRAM2 on H563 and H533 | - | erased to 0, with a message (E) | - | - |
 | `DBP` | 0 | kept (HAL relies on it) | 0 | 0 |
 | `RTCAPBEN`, `BKPRAMEN`, RCC, PWR and GTZC security | reset values | kept | reset values | reset values |
 
@@ -727,9 +730,10 @@ RTCCLK, with RTCEN = 1: LSE when LSERDY = 1; LSI always; HSE / RTCPRE when
 `RCC_CR.HSEON` = 1 and RTCPRE ≥ 2; else 0. RTCPRE is taken from the Secure RCC bank, or
 from the other one if that is 0.
 
-Two set-ups work in m33mu but not on hardware, so each warns once: on H5F4
-LSEBYP = 1 with LSEEXT = 0 (C p500, p596), and on H563 and H533 a digital bypass
-(LSEEXT = 1) used as the RTC clock (A p493-494).
+Two LSE bypass set-ups work in m33mu and warn once. On H5F4, LSEBYP = 1 with LSEEXT = 0
+is not supported (C p500, p596). On H563 and H533 the sources disagree about the RTC clock:
+A p493-494 asks for the analog bypass, while ES0565 2.2.25 and ES0621 2.2.11 say that it may
+not work and ask for the digital one. The warning for the digital bypass names both.
 
 ### PWR
 
@@ -1120,7 +1124,11 @@ run with a missing image leaves the backup file byte-identical.
 - LSE and LSI are exact and start at once. There is no LSE failure.
 - No Stop or Standby: a WFI is always Sleep, and RTC time runs the same in it.
 - Code cannot run from the backup SRAM, TUI write watchpoints do not see it, and its ECC
-  and the RAMCFG erase are not modelled (chapter 6 was not read).
+  and the RAMCFG software erase (A p254-256, C p265-267) are not modelled.
+- Other errata are not modelled: rare wrong calendar reads with BYPSHAD = 0 (ES0639 2.11.2,
+  ES0621 2.12.2; read twice with BYPSHAD = 1), a backup-domain reset missed after a partial
+  VBAT drop (all parts), `TSF` set when the timestamp is disabled, and an LSE that may not
+  start with LSEDRV = 00 on H563 and H533.
 - Reads by GDB or the TUI are real reads and can take the shadow lock.
 - With `--no-realtime`, host input during a long WFI is seen only after the jump.
 - Two m33mu processes must not share a backup file; there is no lock.
@@ -1136,5 +1144,5 @@ run with a missing image leaves the backup file byte-identical.
 | `--rtc:start` with an existing file | replaces the calendar in every run | only if the clock was never set |
 | Time zone offset | rejected | convert to UTC |
 | `monitor power-cycle` | keeps the domain, like a run with the file | also cut VBAT |
-| `RTCEN` = 0 | the RTC freezes and HAL times out | check on a board |
+| `RTCEN` = 0 | the RTC freezes and HAL times out. The RM only says that rtc_ck is off (A p591); a user reports the same for U575 without a clock source | check on a board |
 | `--rtc:start` in a new domain | sets only the calendar | also start LSE; HAL firmware on LSI or HSE then loses the time |
