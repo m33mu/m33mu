@@ -31,6 +31,24 @@ struct mm_nvic;
 struct mm_memmap;
 struct mm_flash_timing;
 struct mm_cpu;
+struct mm_rtc_time;
+struct mm_snapshot_writer;
+struct mm_snapshot_reader;
+
+/* Optional RTC and backup domain, driven with the timers (m33mu/timer.h). */
+struct mm_target_backup_ops {
+    /* VDD and VBAT were off. Once per process or web session, before the first reset. */
+    void (*power_on)(void);
+    /* VDD off and on with VBAT kept, after off_seconds. */
+    void (*power_cycle)(mm_u64 off_seconds);
+    void (*set_time)(const struct mm_rtc_time *t);
+    void (*reset)(void);                                /* system reset */
+    void (*init)(struct mmio_bus *bus, struct mm_nvic *nvic);
+    void (*tick)(mm_u64 cycles);
+    mm_u64 (*cycles_until_event)(void);
+    mm_bool (*save)(struct mm_snapshot_writer *w);
+    mm_bool (*load)(struct mm_snapshot_reader *r);      /* no change on failure */
+};
 
 /* Multicore glue for SoCs with a second Cortex-M core (core_count > 1).
  * The SoC model owns core1's run state and release mechanism; the main loop
@@ -134,6 +152,8 @@ struct mm_target_cfg {
     void (*adc_reset)(void);
     void (*adc_tick)(mm_u64 cycles);
     mm_u64 (*adc_cycles_until_event)(void);
+
+    const struct mm_target_backup_ops *backup;
 };
 
 #define MM_TARGET_FLAG_NVM_WRITEONCE (1u << 0)

@@ -37,6 +37,7 @@
 #include <wolfssl/wolfcrypt/sha512.h>
 #endif
 #include "stm32h5_mmio.h"
+#include "stm32h5_backup.h"
 #include "stm32h5_eth.h"
 #include "stm32h5_i2c.h"
 #include "m33mu/memmap.h"
@@ -72,16 +73,18 @@ extern void mm_system_request_reset(void);
 #define RCC_PLL2FRACR 0x040u
 #define RCC_PLL3DIVR 0x044u
 #define RCC_PLL3FRACR 0x048u
+#define RCC_AHB1ENR  0x088u
 #define RCC_BDCR     0x0f0u
+#define RCC_SECCFGR  0x110u
+#define RCC_AHB1ENR_RESET 0xD0000100u
 
 /* PWR base (system domain) */
 #define PWR_BASE     0x44020800u
 #define PWR_SEC_BASE 0x54020800u
 #define PWR_SIZE     0x400u
-/* TAMP base */
-#define TAMP_BASE     0x44007C00u
-#define TAMP_SEC_BASE 0x54007C00u
-#define TAMP_SIZE     0x400u
+#define PWR_BDCR     0x020u
+#define PWR_BDSR     0x028u
+#define PWR_SECCFGR  0x100u
 /* SBS base (system domain) */
 #define SBS_BASE     0x44000400u
 #define SBS_SEC_BASE 0x54000400u
@@ -504,14 +507,20 @@ static struct rcc_state rcc_s;
 /* Points at rcc_s, or at rcc on parts where the secure alias is just a
  * second view of the same register file. Set with V. */
 static struct rcc_state *rcc_sec = &rcc_s;
+/* What an RCC region needs to know: its bank and its bus address. */
+struct rcc_region {
+    struct rcc_state *regs;
+    mm_u32 base;
+};
+static struct rcc_region rcc_alias[2];
 static struct pwr_state pwr;
+static mm_u32 pwr_bases[2] = { PWR_BASE, PWR_SEC_BASE };
 static struct simple_blk tzsc_s;
 static struct simple_blk tzsc_ns;
 static struct simple_blk tzic_s;
 static struct simple_blk tzic_ns;
 static struct simple_blk sbs;
 static struct simple_blk sbs_sec;
-static struct simple_blk tamp;
 static struct simple_blk bsec;
 static struct simple_blk uid;
 static struct simple_blk ucpd1;
@@ -792,7 +801,6 @@ static void stm32h5_mmio_reset_impl(void)
     memset(&tzic_ns, 0, sizeof(tzic_ns));
     memset(&sbs, 0, sizeof(sbs));
     memset(&sbs_sec, 0, sizeof(sbs_sec));
-    memset(&tamp, 0, sizeof(tamp));
     memset(&bsec, 0, sizeof(bsec));
     memset(&ucpd1, 0, sizeof(ucpd1));
     memset(&ucpd1_sec, 0, sizeof(ucpd1_sec));
@@ -856,6 +864,7 @@ static void stm32h5_mmio_reset_impl(void)
     mm_rcc_set_clock_list_reader(stm32h5_rcc_clock_list_line, 0);
     /* Enable HSI by default. Model the H5 reset divider as HSIDIV=/2. */
     rcc.regs[RCC_CR / 4u] |= 1u | (1u << 3);
+    rcc.regs[RCC_AHB1ENR / 4u] = RCC_AHB1ENR_RESET;
     /* RCC_AHB2ENR reset value (see STM32H5F4 SVD): SRAM2..5 clocks on. */
     rcc.regs[0x8c / 4u] = V->ahb2enr_reset;
     rcc_update_ready(&rcc);
@@ -909,6 +918,11 @@ static void stm32h5_mmio_reset_impl(void)
 mm_u32 *stm32h5_tzsc_regs(void)
 {
     return tzsc_s.regs;
+}
+
+mm_u32 *stm32h5_pwr_regs(void)
+{
+    return pwr.regs;
 }
 
 static mm_bool tzsc_bit_is_secure(mm_u32 offset, mm_u32 bit)
@@ -968,6 +982,39 @@ mm_bool stm32h5_mpcbb_block_secure(int bank, mm_u32 block_index)
         sec = !sec;
     }
     return sec;
+}
+
+mm_bool stm32h5_mpcbb_any_nonsecure(void)
+{
+    mm_u32 bank;
+    mm_u32 word;
+    if (V == 0) {
+        return MM_FALSE;
+    }
+    for (bank = 0; bank < V->mpcbb_count; ++bank) {
+        mm_u32 all_secure = (mpcbb[bank].regs[MPCBB_CR_OFFSET / 4u] & MPCBB_CR_INVSECSTATE) != 0u ?
+                            0u : 0xFFFFFFFFu;
+        for (word = 0; word < mpcbb_words[bank]; ++word) {
+            if (mpcbb[bank].regs[(MPCBB_SECCFGR_OFFSET / 4u) + word] != all_secure) {
+                return MM_TRUE;
+            }
+        }
+    }
+    return MM_FALSE;
+}
+
+enum mm_sec_state stm32h5_access_sec(mm_u32 addr)
+{
+    if (mmio_active_sec() == MM_NONSECURE) {
+        return MM_NONSECURE;
+    }
+    return mm_memmap_bus_sec(addr);
+}
+
+mm_bool stm32h5_trustzone_enabled(void)
+{
+    const struct mm_target_cfg *cfg = mm_target_current_cfg();
+    return (cfg == 0 || cfg->mpcbb_block_secure != 0) ? MM_TRUE : MM_FALSE;
 }
 
 static mm_bool gpio_clock_enabled(const struct rcc_state *rcc, int index)
@@ -1971,17 +2018,43 @@ static mm_bool otp_mem_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_
 
 /* Reset bits currently unused (could clear state if asserted). */
 
+static mm_bool crosses_word(mm_u32 offset, mm_u32 size_bytes)
+{
+    return ((offset & 3u) + size_bytes > 4u) ? MM_TRUE : MM_FALSE;
+}
+
+static mm_u32 size_mask(mm_u32 size_bytes)
+{
+    return (size_bytes == 4u) ? 0xFFFFFFFFu : ((1u << (size_bytes * 8u)) - 1u);
+}
+
+static mm_u32 rcc_hidden_bits(const struct rcc_region *a, mm_u32 offset)
+{
+    mm_u32 secure = stm32h5_backup_rcc_secure_bits(offset & ~3u);
+    return (secure != 0u && stm32h5_access_sec(a->base + offset) == MM_NONSECURE) ? secure : 0u;
+}
+
 static mm_bool rcc_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 *value_out)
 {
-    struct rcc_state *r = (struct rcc_state *)opaque;
+    const struct rcc_region *a = (const struct rcc_region *)opaque;
+    struct rcc_state *r = a->regs;
+    mm_u32 word = offset & ~3u;
+    mm_u32 v;
     if (value_out == 0 || size_bytes == 0 || size_bytes > 4) return MM_FALSE;
     if ((offset + size_bytes) > RCC_SIZE) return MM_FALSE;
-    if (offset <= RCC_CFGR1 && (offset + size_bytes) > RCC_CFGR1) {
+    *value_out = 0u;
+    if (crosses_word(offset, size_bytes)) return MM_TRUE;
+    if (word == RCC_CFGR1) {
         mm_u32 cfgr1 = r->regs[RCC_CFGR1 / 4];
         mm_u32 sw = cfgr1 & 0x7u;
         r->regs[RCC_CFGR1 / 4] = (cfgr1 & ~(0x7u << 3)) | (sw << 3);
     }
-    memcpy(value_out, (mm_u8 *)r->regs + offset, size_bytes);
+    if (word == RCC_BDCR) {
+        v = stm32h5_backup_bdcr_read(a->base + offset);
+    } else {
+        v = r->regs[word / 4u] & ~rcc_hidden_bits(a, offset);
+    }
+    *value_out = (v >> ((offset & 3u) * 8u)) & size_mask(size_bytes);
     return MM_TRUE;
 }
 
@@ -2014,14 +2087,6 @@ static void rcc_update_ready(struct rcc_state *r)
     /* PLL3RDY bit29 follows PLL3ON bit28 */
     if ((cr & (1u << 28)) != 0u) cr |= (1u << 29); else cr &= ~(1u << 29);
     r->regs[0] = cr;
-}
-
-static void rcc_update_bdcr(struct rcc_state *r)
-{
-    mm_u32 bdcr = r->regs[RCC_BDCR / 4];
-    if ((bdcr & (1u << 0)) != 0u) bdcr |= (1u << 1); else bdcr &= ~(1u << 1);
-    if ((bdcr & (1u << 26)) != 0u) bdcr |= (1u << 27); else bdcr &= ~(1u << 27);
-    r->regs[RCC_BDCR / 4] = bdcr;
 }
 
 static mm_u64 rcc_pll1_p_clk(const struct rcc_state *r)
@@ -2083,33 +2148,57 @@ static void rcc_update_sysclk(struct rcc_state *r)
 
 static mm_bool rcc_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 value)
 {
-    struct rcc_state *r = (struct rcc_state *)opaque;
+    const struct rcc_region *a = (const struct rcc_region *)opaque;
+    struct rcc_state *r = a->regs;
+    mm_u32 word = offset & ~3u;
+    mm_u32 shift = (offset & 3u) * 8u;
+    mm_u32 lanes;
     if (size_bytes == 0 || size_bytes > 4) return MM_FALSE;
     if ((offset + size_bytes) > RCC_SIZE) return MM_FALSE;
-    memcpy((mm_u8 *)r->regs + offset, &value, size_bytes);
-    if (offset == RCC_CR) {
+    if (crosses_word(offset, size_bytes)) return MM_TRUE;
+    lanes = size_mask(size_bytes) << shift;
+    value <<= shift;
+    if (word == RCC_BDCR) {
+        stm32h5_backup_bdcr_write(a->base + offset, value, lanes);
+        return MM_TRUE;
+    }
+    if (word == RCC_SECCFGR && stm32h5_access_sec(a->base + offset) == MM_NONSECURE) {
+        return MM_TRUE;
+    }
+    lanes &= ~rcc_hidden_bits(a, offset);
+    r->regs[word / 4u] = (r->regs[word / 4u] & ~lanes) | (value & lanes);
+    if (word == RCC_CR) {
         rcc_update_ready(r);
     }
-    if (offset == RCC_BDCR) {
-        rcc_update_bdcr(r);
-    }
-    if (offset == RCC_CFGR1 || offset == RCC_CFGR2 ||
-        offset == RCC_PLL1CFGR || offset == RCC_PLL1DIVR ||
-        offset == RCC_PLL2CFGR || offset == RCC_PLL3CFGR ||
-        offset == RCC_PLL2DIVR || offset == RCC_PLL2FRACR ||
-        offset == RCC_PLL3DIVR || offset == RCC_PLL3FRACR ||
-        offset == RCC_CR) {
+    if (word == RCC_CFGR1 || word == RCC_CFGR2 ||
+        word == RCC_PLL1CFGR || word == RCC_PLL1DIVR ||
+        word == RCC_PLL2CFGR || word == RCC_PLL3CFGR ||
+        word == RCC_PLL2DIVR || word == RCC_PLL2FRACR ||
+        word == RCC_PLL3DIVR || word == RCC_PLL3FRACR ||
+        word == RCC_CR) {
         rcc_update_sysclk(r);
+    }
+    if (word == RCC_CR || word == RCC_CFGR1) {
+        stm32h5_backup_clock_changed();
     }
     return MM_TRUE;
 }
 
+static mm_bool pwr_is_backup(mm_u32 offset)
+{
+    return ((offset & ~3u) >= PWR_BDCR && (offset & ~3u) <= PWR_BDSR) ? MM_TRUE : MM_FALSE;
+}
+
 static mm_bool pwr_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 *value_out)
 {
-    struct pwr_state *p = (struct pwr_state *)opaque;
+    mm_u32 addr = *(const mm_u32 *)opaque + offset;
+    mm_u32 v;
     if (value_out == 0 || size_bytes == 0 || size_bytes > 4) return MM_FALSE;
     if ((offset + size_bytes) > PWR_SIZE) return MM_FALSE;
-    memcpy(value_out, (mm_u8 *)p->regs + offset, size_bytes);
+    *value_out = 0u;
+    if (crosses_word(offset, size_bytes)) return MM_TRUE;
+    v = pwr_is_backup(offset) ? stm32h5_backup_pwr_read(addr, offset & ~3u) : pwr.regs[offset / 4u];
+    *value_out = (v >> ((offset & 3u) * 8u)) & size_mask(size_bytes);
     return MM_TRUE;
 }
 
@@ -2139,15 +2228,28 @@ static void pwr_update_usb(struct pwr_state *p)
 
 static mm_bool pwr_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 value)
 {
-    struct pwr_state *p = (struct pwr_state *)opaque;
+    mm_u32 addr = *(const mm_u32 *)opaque + offset;
+    mm_u32 word = offset & ~3u;
+    mm_u32 shift = (offset & 3u) * 8u;
+    mm_u32 lanes;
     if (size_bytes == 0 || size_bytes > 4) return MM_FALSE;
     if ((offset + size_bytes) > PWR_SIZE) return MM_FALSE;
-    memcpy((mm_u8 *)p->regs + offset, &value, size_bytes);
-    if (offset == 0x10u) {
-        pwr_update_vos(p);
+    if (crosses_word(offset, size_bytes)) return MM_TRUE;
+    lanes = size_mask(size_bytes) << shift;
+    value <<= shift;
+    if (pwr_is_backup(offset)) {
+        stm32h5_backup_pwr_write(addr, word, value, lanes);
+        return MM_TRUE;
     }
-    if (offset == 0x38u) {
-        pwr_update_usb(p);
+    if (word == PWR_SECCFGR && stm32h5_access_sec(addr) == MM_NONSECURE) {
+        return MM_TRUE;
+    }
+    pwr.regs[word / 4u] = (pwr.regs[word / 4u] & ~lanes) | (value & lanes);
+    if (word == 0x10u) {
+        pwr_update_vos(&pwr);
+    }
+    if (word == 0x38u) {
+        pwr_update_usb(&pwr);
     }
     return MM_TRUE;
 }
@@ -2691,14 +2793,52 @@ void stm32h5_exti_set_nvic(struct mm_nvic *nvic)
     g_wdg_nvic = nvic;
 }
 
-void stm32h5_watchdog_tick(mm_u64 cycles)
+mm_bool stm32h5_iwdg_running(void)
+{
+    return iwdg.running;
+}
+
+static mm_bool wwdg_counting(void)
+{
+    return (wwdg_clock_enabled() && wwdg.counter != 0u &&
+            (wwdg.regs[WWDG_CR / 4u] & 0x80u) != 0u) ? MM_TRUE : MM_FALSE;
+}
+
+static mm_u64 wwdg_cycles_per_tick(void)
+{
+    mm_u32 wdgtb = (wwdg.regs[WWDG_CFR / 4u] >> 11) & 0x7u;
+    return 4096u * (mm_u64)(1u << wdgtb);
+}
+
+static mm_u64 iwdg_cycles_per_tick(void)
 {
     static const mm_u32 iwdg_presc_div[8] = { 4u, 8u, 16u, 32u, 64u, 128u, 256u, 256u };
-    mm_u64 cpu_hz = stm32h5_cpu_hz();
+    mm_u64 ticks_per_sec = 32000u / iwdg_presc_div[iwdg.regs[IWDG_PR / 4u] & 0x7u];
+    mm_u64 cycles_per_tick = stm32h5_cpu_hz() / ticks_per_sec;
+    return cycles_per_tick != 0u ? cycles_per_tick : 1u;
+}
 
-    if (wwdg_clock_enabled() && wwdg.counter != 0u && (wwdg.regs[WWDG_CR / 4u] & 0x80u) != 0u) {
-        mm_u32 wdgtb = (wwdg.regs[WWDG_CFR / 4u] >> 11) & 0x7u;
-        mm_u64 step = 4096u * (mm_u64)(1u << wdgtb);
+mm_u64 stm32h5_watchdog_cycles_until_event(void)
+{
+    mm_u64 best = (mm_u64)-1;
+
+    if (wwdg_counting() && wwdg.counter > 0x3Fu) {
+        mm_bool warns = wwdg.counter > 0x40u && (wwdg.regs[WWDG_CFR / 4u] & (1u << 9)) != 0u;
+        mm_u64 t = (mm_u64)(wwdg.counter - (warns ? 0x40u : 0x3Fu)) * wwdg_cycles_per_tick();
+        best = t > wwdg.accum ? t - wwdg.accum : 1u;
+    }
+    if (iwdg.running) {
+        mm_u64 t = (mm_u64)(iwdg.counter != 0u ? iwdg.counter : 1u) * iwdg_cycles_per_tick();
+        t = t > iwdg.accum ? t - iwdg.accum : 1u;
+        best = t < best ? t : best;
+    }
+    return best;
+}
+
+void stm32h5_watchdog_tick(mm_u64 cycles)
+{
+    if (wwdg_counting()) {
+        mm_u64 step = wwdg_cycles_per_tick();
         wwdg.accum += cycles;
         while (wwdg.accum >= step) {
             wwdg.accum -= step;
@@ -2720,16 +2860,7 @@ void stm32h5_watchdog_tick(mm_u64 cycles)
     }
 
     if (iwdg.running) {
-        mm_u32 pr = iwdg.regs[IWDG_PR / 4u] & 0x7u;
-        mm_u64 ticks_per_sec;
-        mm_u64 cycles_per_tick;
-        mm_u64 lsi = 32000u;
-        mm_u32 div = iwdg_presc_div[pr];
-        ticks_per_sec = lsi / (mm_u64)div;
-        if (ticks_per_sec == 0) ticks_per_sec = 1;
-        if (cpu_hz == 0) cpu_hz = 1;
-        cycles_per_tick = cpu_hz / ticks_per_sec;
-        if (cycles_per_tick == 0) cycles_per_tick = 1;
+        mm_u64 cycles_per_tick = iwdg_cycles_per_tick();
         iwdg.accum += cycles;
         while (iwdg.accum >= cycles_per_tick) {
             iwdg.accum -= cycles_per_tick;
@@ -2855,6 +2986,7 @@ static mm_bool stm32h5_register_mmio_impl(struct mmio_bus *bus)
     /* Clears the request bindings: request sources bind after registration. */
     stm32_dma_router_init(&dma_router, &gpdma1, &gpdma2);
     rcc.regs[RCC_CR / 4] |= 1u;
+    rcc.regs[RCC_AHB1ENR / 4u] = RCC_AHB1ENR_RESET;
     rcc.regs[0x8c / 4u] = V->ahb2enr_reset;
     rcc_update_ready(&rcc);
     rcc_update_sysclk(&rcc);
@@ -2935,37 +3067,31 @@ static mm_bool stm32h5_register_mmio_impl(struct mmio_bus *bus)
     uid.regs[UID2_OFFSET / 4u] = UID2_VALUE;
 
     /* RCC */
+    rcc_alias[0].regs = &rcc;
+    rcc_alias[0].base = RCC_BASE;
+    rcc_alias[1].regs = rcc_sec;
+    rcc_alias[1].base = RCC_SEC_BASE;
     reg.base = RCC_BASE;
     reg.size = RCC_SIZE;
-    reg.opaque = &rcc;
+    reg.opaque = &rcc_alias[0];
     reg.read = rcc_read;
     reg.write = rcc_write;
     if (!mmio_bus_register_region(bus, &reg)) return MM_FALSE;
     /* RCC secure alias */
     reg.base = RCC_SEC_BASE;
-    reg.opaque = rcc_sec;
+    reg.opaque = &rcc_alias[1];
     if (!mmio_bus_register_region(bus, &reg)) return MM_FALSE;
 
     /* PWR */
     reg.base = PWR_BASE;
     reg.size = PWR_SIZE;
-    reg.opaque = &pwr;
+    reg.opaque = &pwr_bases[0];
     reg.read = pwr_read;
     reg.write = pwr_write;
     if (!mmio_bus_register_region(bus, &reg)) return MM_FALSE;
     /* PWR secure alias */
     reg.base = PWR_SEC_BASE;
-    if (!mmio_bus_register_region(bus, &reg)) return MM_FALSE;
-
-    /* TAMP */
-    reg.base = TAMP_BASE;
-    reg.size = TAMP_SIZE;
-    reg.opaque = &tamp;
-    reg.read = simple_blk_read;
-    reg.write = simple_blk_write;
-    if (!mmio_bus_register_region(bus, &reg)) return MM_FALSE;
-    /* TAMP secure alias */
-    reg.base = TAMP_SEC_BASE;
+    reg.opaque = &pwr_bases[1];
     if (!mmio_bus_register_region(bus, &reg)) return MM_FALSE;
 
     /* SBS */

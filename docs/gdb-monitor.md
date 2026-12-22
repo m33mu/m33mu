@@ -40,7 +40,9 @@ harness that sets none of those runs at full speed.
 
 | Command | Effect |
 |---|---|
-| `power-cycle` | off and on again: RAM is cleared, flash keeps what it holds, the core resets. The flash operation count starts again at 0. A cut that fired is spent; one still armed waits for this power-up, so arm a cut and then power-cycle into an update that starts at boot |
+| `power-cycle` | off and on again: RAM is cleared, flash keeps what it holds, the core resets. The flash operation count starts again at 0. A cut that fired is spent; one still armed waits for this power-up, so arm a cut and then power-cycle into an update that starts at boot. On `stm32h563`, `stm32h533` and `stm32h5f4` the backup supply (VBAT) stays on: the RTC, the backup registers and `RCC_BDCR` are kept, and the backup SRAM is kept when `PWR_BDCR.BREN` is 1, as when a run ends and the next one starts with the same `--backup:file` |
+
+`monitor reset` is a system reset: RAM is not cleared and the whole backup domain is kept.
 
 ## Flash
 

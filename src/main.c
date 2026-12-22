@@ -5212,6 +5212,9 @@ int main(int argc, char **argv)
         }
         gdb.fault_clock_count = opt_fault_clock_count;
     }
+    if (execution.target.backup != 0) {
+        execution.target.backup->power_on();
+    }
     if (opt_gdb) {
         if (gdb_port <= 0 || gdb_port > 65535) {
             fprintf(stderr, "invalid gdb port: %d\n", gdb_port);
@@ -5917,6 +5920,9 @@ int main(int argc, char **argv)
                          * count from 0 again; a cut that fired is spent, one
                          * still armed waits for this power-up. */
                         memset(ram, 0, execution.storage.ram_size);
+                        if (execution.target.backup != 0) {
+                            execution.target.backup->power_cycle(0u);
+                        }
                         if (mm_flash_ops_cut_fired(0)) {
                             mm_flash_ops_clear_cut();
                         }
@@ -6193,6 +6199,11 @@ int main(int argc, char **argv)
                                 break;
                             }
                         } else {
+                            /* host_sync_if_needed sleeps the whole jump: keep the
+                             * debugger, the TUI and the UARTs alive. */
+                            if (!g_no_realtime && delta > cpu_hz / 100u) {
+                                delta = (cpu_hz >= 100u) ? cpu_hz / 100u : 1u;
+                            }
                             mm_execution_state_advance_cycles(
                                 &execution, 0u, delta, MM_FALSE, 0u);
                             (void)mm_execution_state_wake_sleeping_core(&execution, 0u);

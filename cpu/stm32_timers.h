@@ -78,6 +78,9 @@ void stm32_timers_init(struct stm32_timers_state *state,
                        struct mm_nvic *nvic);
 void stm32_timers_reset(struct stm32_timers_state *state);
 void stm32_timers_tick(struct stm32_timers_state *state, mm_u64 cycles);
+/* Cycles until a running timer with an enabled interrupt, DMA request or output
+ * channel has an update or compare event, (mm_u64)-1 if none. */
+mm_u64 stm32_timers_cycles_until_event(const struct stm32_timers_state *state);
 
 /* An edge on input TIti (1..4) of timer tim (0 = TIM2), late_cycles ago.
  * Feeds the capture channels and the slave reset mode. */

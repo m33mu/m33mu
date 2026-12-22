@@ -864,6 +864,14 @@ static mm_bool web_initialize_target_hardware(
     return MM_TRUE;
 }
 
+static mm_bool web_power_on(struct mm_web_session *session)
+{
+    const struct mm_target_backup_ops *backup =
+        session->execution.target.backup;
+    if (backup != 0) backup->power_on();
+    return web_initialize_target_hardware(session);
+}
+
 struct mm_web_session *mm_web_create(const struct mm_web_config *config,
                                      enum mm_web_error *error_out)
 {
@@ -903,7 +911,7 @@ struct mm_web_session *mm_web_create(const struct mm_web_config *config,
         config->max_image_size : MM_WEB_DEFAULT_IMAGE_LIMIT;
     if (!mm_execution_state_select_target(&session->execution, cpu_name) ||
         !mm_execution_state_allocate_storage(&session->execution) ||
-        !web_initialize_target_hardware(session)) {
+        !web_power_on(session)) {
         mm_execution_state_destroy(&session->execution);
         g_web_active_session = 0;
         mm_gpio_set_pad_listener(0, 0);
@@ -935,7 +943,7 @@ enum mm_web_error mm_web_load_elf(struct mm_web_session *session,
            session->execution.storage.flash_size);
     memset(session->execution.storage.ram, 0,
            session->execution.storage.ram_size);
-    if (!web_initialize_target_hardware(session)) {
+    if (!web_power_on(session)) {
         return MM_WEB_INITIALIZATION_FAILED;
     }
     mm_execution_clock_reset(&session->execution.clock);

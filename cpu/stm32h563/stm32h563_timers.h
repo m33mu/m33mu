@@ -29,6 +29,7 @@
 void mm_stm32h563_timers_init(struct mmio_bus *bus, struct mm_nvic *nvic);
 void mm_stm32h563_timers_reset(void);
 void mm_stm32h563_timers_tick(mm_u64 cycles);
+mm_u64 mm_stm32h563_timers_cycles_until_event(void);
 void mm_stm32h563_timers_input_edge(mm_u32 tim, int ti, mm_bool rising, mm_u64 late_cycles);
 
 #endif /* M33MU_STM32H563_TIMERS_H */
