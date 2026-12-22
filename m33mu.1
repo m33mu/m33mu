@@ -491,6 +491,37 @@ The optional
 component exposes the flash through a memory\-mapped window, which is required for
 .BR --boot spiflash .
 .TP
+.BR --octospi:PORT:nor[:size=N][:file=PATH][:busy=PERCENT]
+Attach a quad SPI NOR (Winbond W25Q\-JV command set) to an OCTOSPI port: 1 or 2
+on stm32h5f4, 1 on stm32h563 and stm32h533.
+By default port 1 is mapped at 0x90000000 and port 2 at 0x70000000.
+
+.B size=
+is a power of two from 1M to 32M (default 16M), as a decimal or 0x number with an
+optional K or M suffix.
+.B file=
+keeps the contents; it is updated at each program and erase, and without it the
+contents are lost at exit.
+.B busy=
+scales the typical program, erase and status write times from 0 to 1000 percent
+(default 100).
+
+With
+.BR --record ,
+use a scratch file: stepping back over a store to an OCTOSPI register can change
+the NOR and its file.
+.TP
+.BR --octospi:PORT:psram[:size=N][:type=quad|octal]
+Attach a PSRAM to an OCTOSPI port.
+.B type=quad
+(the default) has the APS6404L command set and 1M to 16M (default 8M);
+.B type=octal
+has the APS6408L/APS256XX command set and 4M to 64M (default 32M).
+The contents are lost at exit.
+
+For both devices, Non\-secure code needs the window opened in GTZC MPCWM besides an
+SAU region; until then reads give 0 and writes are ignored, with one warning.
+.TP
 .BR --usb
 Enable the GadgetFS USB backend using the default UDC name
 .BR dummy_udc.0 .
@@ -704,6 +735,10 @@ When set to 1, trace WFE/WFI sleep and wake decisions.
 Print SAU/MPU attribution decisions.
 Values 1 through 3 increase verbosity.
 .TP
+.B M33MU_OCTOSPI_TRACE
+When set to 1, print each OCTOSPI transaction: instance, opcode, address, lines
+and byte count.
+.TP
 .B M33MU_STM32H5_IDCODE
 Replace the STM32H5 DBGMCU_IDCODE value (hex with 0x, or decimal).
 .TP
@@ -737,6 +772,9 @@ to check that the device comes back.
 .TP
 .B m33mu --boot spiflash --spiflash:SPI1:file=flash.img:size=0x200000:mmap=0x90000000 firmware.bin
 Attach memory\-mapped SPI flash and boot from it.
+.TP
+.B m33mu --cpu stm32h5f4 --octospi:1:psram:size=8M --octospi:2:nor:size=16M:file=journal.bin firmware.elf
+Attach a PSRAM at 0x90000000 and a NOR flash at 0x70000000 on STM32H5F4.
 .TP
 .B m33mu --se050:I2C1:addr=48:file=/tmp/se050.bin firmware.bin
 Attach an SE050 simulator on STM32H563 I2C1 with NV persistence.

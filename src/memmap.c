@@ -337,6 +337,19 @@ void mm_memmap_set_bus_attr(struct mm_memmap *map, mm_bus_attr_cb fn, void *opaq
     map->bus_attr_opaque = opaque;
 }
 
+enum mm_sec_state mm_memmap_bus_sec(mm_u32 addr)
+{
+    const struct mm_memmap *map = g_current_map;
+
+    if (g_dma_access) {
+        return g_dma_sec;
+    }
+    if (map != 0 && map->bus_attr != 0) {
+        return map->bus_attr(map->bus_attr_opaque, addr);
+    }
+    return mmio_active_sec();
+}
+
 /*
  * Flash TZ filter: reads back zero when the security attribute of the bus
  * transaction does not match the attribution of the target sector.  The

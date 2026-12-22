@@ -39,6 +39,7 @@
 #include "stm32h5_mmio.h"
 #include "stm32h5_eth.h"
 #include "stm32h5_i2c.h"
+#include "stm32h5_octospi.h"
 #include "m33mu/memmap.h"
 #include "m33mu/flash_persist.h"
 #include "m33mu/flash_ops.h"
@@ -72,6 +73,7 @@ extern void mm_system_request_reset(void);
 #define RCC_PLL2FRACR 0x040u
 #define RCC_PLL3DIVR 0x044u
 #define RCC_PLL3FRACR 0x048u
+#define RCC_AHB4RSTR 0x06cu
 #define RCC_BDCR     0x0f0u
 
 /* PWR base (system domain) */
@@ -970,6 +972,25 @@ mm_bool stm32h5_mpcbb_block_secure(int bank, mm_u32 block_index)
     return sec;
 }
 
+mm_bool stm32h5_mpcbb_any_nonsecure(void)
+{
+    mm_u32 bank;
+    mm_u32 word;
+    if (V == 0) {
+        return MM_FALSE;
+    }
+    for (bank = 0; bank < V->mpcbb_count; ++bank) {
+        mm_u32 all_secure = (mpcbb[bank].regs[MPCBB_CR_OFFSET / 4u] & MPCBB_CR_INVSECSTATE) != 0u ?
+                            0u : 0xFFFFFFFFu;
+        for (word = 0; word < mpcbb_words[bank]; ++word) {
+            if (mpcbb[bank].regs[(MPCBB_SECCFGR_OFFSET / 4u) + word] != all_secure) {
+                return MM_TRUE;
+            }
+        }
+    }
+    return MM_FALSE;
+}
+
 static mm_bool gpio_clock_enabled(const struct rcc_state *rcc, int index)
 {
     /* AHB2ENR offset 0x8C: GPIOAEN bit0..GPIOJEN bit9 are contiguous, but
@@ -997,10 +1018,11 @@ static void exti_gpio_update_cb(int bank, mm_u32 old_level, mm_u32 new_level)
 enum rcc_bus_kind {
     RCC_BUS_AHB1 = 0,
     RCC_BUS_AHB2 = 1,
-    RCC_BUS_APB1L = 2,
-    RCC_BUS_APB1H = 3,
-    RCC_BUS_APB2 = 4,
-    RCC_BUS_APB3 = 5
+    RCC_BUS_AHB4 = 2,
+    RCC_BUS_APB1L = 3,
+    RCC_BUS_APB1H = 4,
+    RCC_BUS_APB2 = 5,
+    RCC_BUS_APB3 = 6
 };
 
 struct rcc_clk_name {
@@ -1026,6 +1048,8 @@ static const struct rcc_clk_name rcc_clk_names[] = {
     { "GPIOK", RCC_BUS_AHB2, 26u },
     { "RNG", RCC_BUS_AHB2, 18u },
     { "PKA", RCC_BUS_AHB2, 19u },
+    { "OCTOSPI1", RCC_BUS_AHB4, 20u },
+    { "OCTOSPI2", RCC_BUS_AHB4, 21u },
     { "TIM2", RCC_BUS_APB1L, 0u },
     { "TIM3", RCC_BUS_APB1L, 1u },
     { "TIM4", RCC_BUS_APB1L, 2u },
@@ -1052,6 +1076,8 @@ static mm_u32 rcc_bus_reg(const struct rcc_state *r, enum rcc_bus_kind bus)
         return r->regs[0x88 / 4];
     case RCC_BUS_AHB2:
         return r->regs[0x8c / 4];
+    case RCC_BUS_AHB4:
+        return r->regs[0x94 / 4];
     case RCC_BUS_APB1L:
         return r->regs[0x9c / 4];
     case RCC_BUS_APB1H:
@@ -1070,6 +1096,7 @@ static const char *rcc_bus_name(enum rcc_bus_kind bus)
     switch (bus) {
     case RCC_BUS_AHB1: return "AHB1";
     case RCC_BUS_AHB2: return "AHB2";
+    case RCC_BUS_AHB4: return "AHB4";
     case RCC_BUS_APB1L: return "APB1L";
     case RCC_BUS_APB1H: return "APB1H";
     case RCC_BUS_APB2: return "APB2";
@@ -2100,6 +2127,9 @@ static mm_bool rcc_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 
         offset == RCC_PLL3DIVR || offset == RCC_PLL3FRACR ||
         offset == RCC_CR) {
         rcc_update_sysclk(r);
+    }
+    if (offset < RCC_AHB4RSTR + 4u && offset + size_bytes > RCC_AHB4RSTR) {
+        stm32h5_octospi_rcc_reset(r->regs[RCC_AHB4RSTR / 4u]);
     }
     return MM_TRUE;
 }

@@ -21,6 +21,7 @@
 #include "m33mu/spi_bus.h"
 #include "m33mu/vector.h"
 #include "m33mu/spiflash.h"
+#include "m33mu/octospi_dev.h"
 #include "m33mu/ta100.h"
 #ifdef M33MU_HAS_RUST_PLUGINS
 #include "m33mu/atecc608.h"
@@ -1741,6 +1742,12 @@ enum mm_web_error mm_web_attach_device(struct mm_web_session *session,
         if (!mm_spiflash_parse_spec(rest, &cfg)) return MM_WEB_INVALID_ARGUMENT;
         return mm_spiflash_register_cfg(&cfg) ? MM_WEB_OK : MM_WEB_INITIALIZATION_FAILED;
     }
+    if (web_spec_kind(spec, "octospi", &rest)) {
+        struct mm_octospi_cfg cfg;
+        const char *reason = 0;
+        if (!mm_octospi_dev_parse_spec(rest, &cfg, &reason)) return MM_WEB_INVALID_ARGUMENT;
+        return mm_octospi_dev_register_cfg(&cfg) ? MM_WEB_OK : MM_WEB_INITIALIZATION_FAILED;
+    }
     if (web_spec_kind(spec, "ta100", &rest)) {
 #ifdef M33MU_HAS_WOLFSSL
         struct mm_ta100_cfg cfg;
@@ -1776,6 +1783,7 @@ void mm_web_detach_devices(struct mm_web_session *session)
 {
     if (session == 0 || session != g_web_active_session) return;
     mm_spiflash_shutdown_all();
+    mm_octospi_dev_shutdown_all();
 #ifdef M33MU_HAS_WOLFSSL
     mm_ta100_shutdown_all();
 #endif

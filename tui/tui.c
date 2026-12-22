@@ -37,6 +37,7 @@
 #include "m33mu/cpu.h"
 #include "m33mu/gpio.h"
 #include "m33mu/spiflash.h"
+#include "m33mu/octospi_dev.h"
 #include "m33mu/tpm_tis.h"
 #include "m33mu/usbdev.h"
 #include "m33mu/gpio.h"
@@ -2002,6 +2003,27 @@ static void tui_draw(struct mm_tui *tui)
                     }
                     snprintf(buf, sizeof(buf), "  mmap=%s  SPI settings: default  CS=%s",
                              mmap_buf, cs_buf);
+                    tui_draw_text(split_x + 2, y, inner_x + inner_w - 1,
+                                  console_fg, console_bg, buf);
+                    y++;
+                }
+            }
+            {
+                int port;
+                for (port = 1; port <= MM_OCTOSPI_PORTS && y < log_y + log_h; ++port) {
+                    const struct mm_octospi_cfg *cfg = mm_octospi_dev_info(port);
+                    if (cfg == 0) {
+                        continue;
+                    }
+                    if (cfg->kind == MM_OCTOSPI_NOR) {
+                        snprintf(buf, sizeof(buf), "OCTOSPI port %d NOR size=%luM file=%.120s",
+                                 port, (unsigned long)(cfg->size >> 20),
+                                 cfg->path[0] != '\0' ? cfg->path : "none");
+                    } else {
+                        snprintf(buf, sizeof(buf), "OCTOSPI port %d PSRAM size=%luM type=%s",
+                                 port, (unsigned long)(cfg->size >> 20),
+                                 cfg->octal ? "octal" : "quad");
+                    }
                     tui_draw_text(split_x + 2, y, inner_x + inner_w - 1,
                                   console_fg, console_bg, buf);
                     y++;

@@ -32,6 +32,9 @@ void mm_timer_init(const struct mm_target_cfg *cfg, struct mmio_bus *bus, struct
     if (cfg->adc_init != 0) {
         cfg->adc_init(bus, nvic);
     }
+    if (cfg->octospi != 0) {
+        cfg->octospi->init(bus, nvic);
+    }
 }
 
 void mm_timer_reset(const struct mm_target_cfg *cfg)
@@ -44,6 +47,9 @@ void mm_timer_reset(const struct mm_target_cfg *cfg)
     }
     if (cfg->adc_reset != 0) {
         cfg->adc_reset();
+    }
+    if (cfg->octospi != 0) {
+        cfg->octospi->reset();
     }
 }
 
@@ -58,12 +64,27 @@ void mm_timer_tick(const struct mm_target_cfg *cfg, mm_u64 cycles)
     if (cfg->adc_tick != 0) {
         cfg->adc_tick(cycles);
     }
+    if (cfg->octospi != 0) {
+        cfg->octospi->tick(cycles);
+    }
 }
 
 mm_u64 mm_timer_adc_cycles_until_event(const struct mm_target_cfg *cfg)
 {
-    if (cfg == 0 || cfg->adc_cycles_until_event == 0) {
-        return (mm_u64)-1;
+    mm_u64 best = (mm_u64)-1;
+    mm_u64 t;
+
+    if (cfg == 0) {
+        return best;
     }
-    return cfg->adc_cycles_until_event();
+    if (cfg->adc_cycles_until_event != 0) {
+        best = cfg->adc_cycles_until_event();
+    }
+    if (cfg->octospi != 0) {
+        t = cfg->octospi->cycles_until_event();
+        if (t < best) {
+            best = t;
+        }
+    }
+    return best;
 }

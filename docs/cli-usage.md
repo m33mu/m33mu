@@ -99,6 +99,8 @@ For firmware built with `clang -fprofile-instr-generate -fcoverage-mapping`
 `m33mu` can attach optional emulated or host-backed peripherals:
 
 - `--spiflash:SPIx:file=<path>:size=<n>[:mmap=0xaddr][:cs=GPIONAME]`
+- `--octospi:<port>:nor[:size=<n>][:file=<path>][:busy=<percent>]`
+- `--octospi:<port>:psram[:size=<n>][:type=quad|octal]`
 - `--usb`
 - `--usb:udc=<name>`
 - `--usb:path=/dev/gadget/<name>`
@@ -107,6 +109,40 @@ For firmware built with `clang -fprofile-instr-generate -fcoverage-mapping`
 - `--tpm:SPIx:cs=GPIONAME[:file=<path>]`
 - `--ta100:SPIx:cs=GPIONAME[:file=<path>][:profile=<name>][:serial=<hex>]`
 - `--iotsafe-uart:<uart-base-hex>[:file=<path>]`
+
+### OCTOSPI NOR and PSRAM
+
+`--octospi:<port>:...` attaches a memory to an OCTOSPI port: 1 or 2 on
+`stm32h5f4`, 1 on `stm32h563` and `stm32h533`. By default port 1 is mapped at
+`0x90000000` and port 2 at `0x70000000`. Keys may come in any order, each at
+most once. See [octospi.md](octospi.md) for the model and its limits.
+
+- `size=<n>`: decimal or `0x` number with an optional `K` or `M` suffix, a power
+  of two. NOR 1M to 32M (default 16M), quad PSRAM 1M to 16M (default 8M), octal
+  PSRAM 4M to 64M (default 32M).
+- `file=<path>` (NOR): keeps the contents. The file is created or padded with
+  `0xFF`, and updated at each program and erase. Without it the contents are lost
+  at exit. The path cannot contain `:`.
+- `busy=<percent>` (NOR): scales the typical program, erase and status write
+  times, 0 to 1000 (default 100). With 0 they end at once.
+- `type=quad|octal` (PSRAM): the APS6404L or the APS6408L/APS256XX command set
+  (default `quad`). PSRAM contents are always lost at exit.
+
+The NOR has the quad Winbond W25Q-JV command set. Code cannot run from the
+window, and without `--octospi` accesses to it fault. An `--spiflash` `mmap=`
+range must not overlap a window.
+
+With TrustZone in use, Non-secure code needs the window opened in GTZC MPCWM1 (port
+1) or MPCWM5 (port 2) besides an SAU region. Until then reads give 0, writes are
+ignored, and a warning is printed once.
+
+With `--record`, use a scratch `file=`: stepping back over a store to an OCTOSPI
+register is a real write and can start a command that changes the NOR and its file.
+
+```sh
+build/m33mu --cpu stm32h5f4 --octospi:1:psram:size=8M \
+    --octospi:2:nor:size=16M:file=journal.bin firmware.elf
+```
 
 ### Rust Plugin Secure Elements
 
@@ -224,6 +260,7 @@ Replay recorded voltage traces onto GPIO inputs. See
 - `M33MU_SYSTICK_TRACE=1`
 - `M33MU_SLEEP_TRACE=1`
 - `M33MU_PROT_TRACE=1..3`
+- `M33MU_OCTOSPI_TRACE=1`: print each OCTOSPI transaction (instance, opcode, address, lines, byte count)
 - `M33MU_STM32H5_IDCODE=<hex|decimal>`: replace the STM32H5 DBGMCU_IDCODE value (e.g. `0x10016484`)
 - `M33MU_STM32L5_OPTR=<hex|decimal>`: the STM32L552 `FLASH_OPTR` the part powers up with (default `0x9F4F70AA`: TZEN=1, DBANK=1, RDP level 0); `--optbyte OPTR=` overrides it
 

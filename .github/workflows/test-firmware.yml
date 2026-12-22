@@ -325,6 +325,26 @@ jobs:
             --skip-rows 2 --crop-before 0 --rename "CH1 (V)=vin"
           run_signal_test $FW/test-stm32h5f4-signal-gpio-basic /tmp/m33mu-capture.sigc \
             --signal-bind:trace=vin:target=PA5:role=gpio
+      - name: Run STM32H5 OCTOSPI firmware tests
+        # Quad NOR and PSRAM: indirect, DMA, auto-polling and memory-mapped.
+        run: |
+          NOR=/tmp/m33mu-octospi-nor.bin
+          rm -f $NOR
+          build/m33mu --cpu stm32h5f4 --dualbank --octospi:1:psram:size=8M \
+            --octospi:2:nor:size=16M:file=$NOR \
+            --expect-bkpt 0x7f --timeout 60 --quit-on-faults \
+            tests/firmware/test-stm32h5f4-octospi/app.bin
+          grep -q M33MU-OCTOSPI-NOR $NOR
+          for t in stm32h563 stm32h533; do
+            rm -f $NOR
+            build/m33mu --cpu $t --octospi:1:nor:size=16M:file=$NOR \
+              --expect-bkpt 0x7f --timeout 60 --quit-on-faults \
+              tests/firmware/test-$t-octospi/app.bin
+            grep -q M33MU-OCTOSPI-NOR $NOR
+            build/m33mu --cpu $t --octospi:1:psram:size=8M \
+              --expect-bkpt 0x7f --timeout 60 --quit-on-faults \
+              tests/firmware/test-$t-octospi/app.bin
+          done
       - name: Run M2354 firmware tests (Cortex-M23 baseline)
         # First ARMv8-M Baseline target: the console test also covers the
         # Thumb-1 "mov pc, rN" dispatch and the "add sp, rN" frame setup that
