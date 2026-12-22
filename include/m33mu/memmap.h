@@ -133,6 +133,8 @@ void mm_memmap_set_flash_writer(struct mm_memmap *map, mm_flash_write_cb fn, voi
 void mm_memmap_set_flash_ecc_check(struct mm_memmap *map, mm_flash_ecc_check_cb fn, void *opaque);
 void mm_memmap_set_flash_sector_secure(struct mm_memmap *map, mm_flash_sector_secure_cb fn, void *opaque);
 void mm_memmap_set_bus_attr(struct mm_memmap *map, mm_bus_attr_cb fn, void *opaque);
+/* Security attribute of the bus transaction being served. */
+enum mm_sec_state mm_memmap_bus_sec(mm_u32 addr);
 void mm_memmap_set_code_cache(struct mm_memmap *map, struct mm_code_cache *cc);
 /* Drops the translated code of a changed flash range, in every alias. */
 void mm_memmap_note_flash_write(struct mm_memmap *map, mm_u32 offset, mm_u32 size);
