@@ -75,6 +75,8 @@
 #include "m33mu/execution_irq.h"
 #include "m33mu/execution_exception.h"
 #include "m33mu/system_reset.h"
+#include "m33mu/backup.h"
+#include "m33mu/snapshot.h"
 #include "m33mu/spiflash.h"
 #include "m33mu/usbdev.h"
 #include "m33mu/eth_backend.h"
@@ -3842,6 +3844,54 @@ static void signal_record_close_at_exit(void)
     (void)mm_signal_record_close();
 }
 
+static mm_u8 g_backup_payload[MM_BACKUP_PAYLOAD_MAX];
+
+static mm_bool backup_file_open(const struct mm_target_backup_ops *ops,
+                                const char *cpu_name,
+                                const struct mm_backup_cfg *cfg)
+{
+    struct mm_snapshot_reader r;
+    const char *err = "cannot be read";
+    mm_u32 len = 0u;
+
+    switch (mm_backup_file_read(cfg->path, cpu_name, g_backup_payload,
+                                sizeof(g_backup_payload), &len, &err)) {
+    case MM_BACKUP_READ_MISSING:
+        printf("[BACKUP] new file %s\n", cfg->path);
+        return MM_TRUE;
+    case MM_BACKUP_READ_OK:
+        mm_snapshot_reader_init(&r, g_backup_payload, len);
+        if (ops->load(&r)) {
+            printf("[BACKUP] loaded %s, off %llu s\n", cfg->path,
+                   (unsigned long long)cfg->off_seconds);
+            ops->power_cycle(cfg->off_seconds);
+            return MM_TRUE;
+        }
+        err = "invalid contents";
+        break;
+    case MM_BACKUP_READ_REJECTED:
+    default:
+        break;
+    }
+    fprintf(stderr, "--backup:file: %s: %s\n", cfg->path, err);
+    return MM_FALSE;
+}
+
+static mm_bool backup_file_save(const struct mm_target_backup_ops *ops,
+                                const char *cpu_name,
+                                const struct mm_backup_cfg *cfg)
+{
+    struct mm_snapshot_writer w;
+
+    mm_snapshot_writer_init(&w, g_backup_payload, sizeof(g_backup_payload));
+    if (!ops->save(&w)) {
+        fprintf(stderr, "[BACKUP] cannot save the backup domain\n");
+        return MM_FALSE;
+    }
+    return mm_backup_file_write(cfg->path, cpu_name, g_backup_payload,
+                                mm_snapshot_bytes_used(&w));
+}
+
 /* --signal-sync accepts an address, or a symbol when the image is an ELF. */
 static mm_bool signal_resolve_trigger_addr(const char *spec,
                                             const struct mm_image_spec *images,
@@ -3999,6 +4049,12 @@ int main(int argc, char **argv)
         int pin;
     } signal_watch_specs[MM_SIGNAL_RECORD_MAX_WATCHES];
     int signal_watch_count = 0;
+    struct mm_rtc_time opt_rtc_start;
+    mm_bool has_rtc_start = MM_FALSE;
+    struct mm_backup_cfg opt_backup;
+    mm_bool has_backup_file = MM_FALSE;
+    mm_bool backup_started = MM_FALSE;
+    mm_bool backup_save_failed = MM_FALSE;
 #ifdef M33MU_HAS_RUST_PLUGINS
     struct mm_se050_cfg se050_cfgs[4];
     int se050_count = 0;
@@ -4041,6 +4097,8 @@ int main(int argc, char **argv)
     mm_u32 spiflash_boot_base = 0;
     mm_bool opt_disable_tb = (disable_tb_env != 0);
 
+    memset(&opt_rtc_start, 0, sizeof(opt_rtc_start));
+    memset(&opt_backup, 0, sizeof(opt_backup));
     snprintf(usb_udc, sizeof(usb_udc), "dummy_udc.0");
     if (!mm_execution_state_init(&execution)) {
         fprintf(stderr, "failed to create execution session\n");
@@ -4660,6 +4718,28 @@ int main(int argc, char **argv)
             }
             signal_watch_specs[signal_watch_count] = wspec;
             signal_watch_count++;
+        } else if (strncmp(argv[i], "--rtc:start=", 12) == 0) {
+            const char *reason = "";
+            if (has_rtc_start) {
+                fprintf(stderr, "--rtc:start given twice\n");
+                return 1;
+            }
+            if (!mm_rtc_parse_time(argv[i] + 12, &opt_rtc_start, &reason)) {
+                fprintf(stderr, "invalid --rtc:start time: %s (%s)\n", argv[i] + 12, reason);
+                return 1;
+            }
+            has_rtc_start = MM_TRUE;
+        } else if (strncmp(argv[i], "--backup:", 9) == 0) {
+            const char *reason = "";
+            if (has_backup_file) {
+                fprintf(stderr, "--backup:file given twice\n");
+                return 1;
+            }
+            if (!mm_backup_parse_spec(argv[i] + 9, &opt_backup, &reason)) {
+                fprintf(stderr, "invalid --backup option: %s (%s)\n", argv[i] + 9, reason);
+                return 1;
+            }
+            has_backup_file = MM_TRUE;
 #ifdef M33MU_HAS_RUST_PLUGINS
         } else if (strncmp(argv[i], "--se050:", 8) == 0) {
             if (se050_count >= (int)(sizeof(se050_cfgs) / sizeof(se050_cfgs[0]))) {
@@ -4744,6 +4824,7 @@ int main(int argc, char **argv)
                         "[--gpio-vil-mv=<mV>] [--gpio-vih-mv=<mV>] "
                         "[--adc-vref-mv=<mV>] [--adc-noise-lsb=<n>] [--adc-seed=<s>] "
                         "[--signal-record=<path>] [--signal-watch:target=PXn] "
+                        "[--rtc:start=<YYYY-MM-DDThh:mm:ss>] [--backup:file=<path>[:off=<seconds>]] "
                         "[--boot flash|ram|spiflash] "
                         "[--boot-offset=0xN] "
                         "[--spiflash:SPIx:file=<path>:size=<n>[:mmap=0xaddr][:cs=GPIONAME]] "
@@ -4820,6 +4901,14 @@ int main(int argc, char **argv)
             }
         }
         fprintf(stderr, "\n");
+        return 1;
+    }
+    if (has_rtc_start && execution.target.backup == 0) {
+        fprintf(stderr, "--rtc:start: CPU %s has no RTC model\n", cpu_name);
+        return 1;
+    }
+    if (has_backup_file && execution.target.backup == 0) {
+        fprintf(stderr, "--backup:file: CPU %s has no backup domain model\n", cpu_name);
         return 1;
     }
     if (opt_dualbank) {
@@ -5211,6 +5300,17 @@ int main(int argc, char **argv)
             gdb.fault_clocks[i] = opt_fault_clocks[i];
         }
         gdb.fault_clock_count = opt_fault_clock_count;
+    }
+    if (execution.target.backup != 0) {
+        execution.target.backup->power_on();
+        if (has_backup_file &&
+            !backup_file_open(execution.target.backup, cpu_name, &opt_backup)) {
+            rc = 1;
+            goto cleanup;
+        }
+        if (has_rtc_start) {
+            execution.target.backup->set_time(&opt_rtc_start);
+        }
     }
     if (opt_gdb) {
         if (gdb_port <= 0 || gdb_port > 65535) {
@@ -5815,6 +5915,7 @@ int main(int argc, char **argv)
                 printf("Initial SP=0x%08lx PC=0x%08lx\n", (unsigned long)mm_cpu_get_active_sp(&execution.cores[0].cpu), (unsigned long)execution.cores[0].cpu.r[15]);
                 printf("VTOR_S=0x%08lx VTOR_NS=0x%08lx\n", (unsigned long)execution.cores[0].cpu.vtor_s, (unsigned long)execution.cores[0].cpu.vtor_ns);
                 first_start = MM_FALSE;
+                backup_started = MM_TRUE;
             } else {
                 printf("[RESET] System reset requested, reinitialising core\n");
             }
@@ -5917,6 +6018,9 @@ int main(int argc, char **argv)
                          * count from 0 again; a cut that fired is spent, one
                          * still armed waits for this power-up. */
                         memset(ram, 0, execution.storage.ram_size);
+                        if (execution.target.backup != 0) {
+                            execution.target.backup->power_cycle(0u);
+                        }
                         if (mm_flash_ops_cut_fired(0)) {
                             mm_flash_ops_clear_cut();
                         }
@@ -6193,6 +6297,11 @@ int main(int argc, char **argv)
                                 break;
                             }
                         } else {
+                            /* host_sync_if_needed sleeps the whole jump: keep the
+                             * debugger, the TUI and the UARTs alive. */
+                            if (!g_no_realtime && delta > cpu_hz / 100u) {
+                                delta = (cpu_hz >= 100u) ? cpu_hz / 100u : 1u;
+                            }
                             mm_execution_state_advance_cycles(
                                 &execution, 0u, delta, MM_FALSE, 0u);
                             (void)mm_execution_state_wake_sleeping_core(&execution, 0u);
@@ -6805,6 +6914,10 @@ handle_pending:
                 }
             }
             if (reset_again) {
+                if (has_backup_file &&
+                    !backup_file_save(execution.target.backup, cpu_name, &opt_backup)) {
+                    backup_save_failed = MM_TRUE;
+                }
                 gdb.vtime_base += execution.clock.virtual_cycles;
                 gdb.vcycles = 0;
                 mm_execution_state_end_run(&execution);
@@ -6891,6 +7004,14 @@ cleanup:
                                      opt_covdump, reason, covdump_cycles,
                                      coverr, sizeof(coverr))) {
             fprintf(stderr, "--covdump: %s\n", coverr);
+            rc = 1;
+        }
+    }
+    if (has_backup_file && backup_started) {
+        if (!backup_file_save(execution.target.backup, cpu_name, &opt_backup)) {
+            backup_save_failed = MM_TRUE;
+        }
+        if (backup_save_failed) {
             rc = 1;
         }
     }

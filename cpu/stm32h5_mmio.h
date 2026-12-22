@@ -126,6 +126,7 @@ mm_u64 stm32h5_cpu_hz(void);
 mm_u32 *stm32h5_rcc_regs(void);
 mm_u32 *stm32h5_rcc_secure_regs(void);
 mm_u32 *stm32h5_tzsc_regs(void);
+mm_u32 *stm32h5_pwr_regs(void);
 mm_bool stm32h5_tz_attr_for_addr(mm_u32 addr,
                                  enum mm_sau_attr *attr_out,
                                  mm_u32 *region_out);
@@ -137,9 +138,18 @@ void stm32h5_gpdma_set_nvic(struct mm_nvic *nvic);
 enum stm32_dma_req_result stm32h5_dma_request(mm_u32 line);
 void stm32h5_dma_bind(mm_u32 line, void (*ready)(void *ctx), void *ctx);
 void stm32h5_watchdog_tick(mm_u64 cycles);
+/* Cycles until a watchdog interrupt or reset, (mm_u64)-1 if none runs. */
+mm_u64 stm32h5_watchdog_cycles_until_event(void);
+mm_bool stm32h5_iwdg_running(void);
+void stm32h5_sram2_erase(void);
 /* Timer output OCx of TIM2+tim (ch 1..4) onto the pins carrying it. */
 void mm_stm32h5_timer_output(mm_u32 tim, int ch, mm_u8 level, mm_u64 cycles_ahead);
 mm_bool stm32h5_mpcbb_block_secure(int bank, mm_u32 block_index);
+/* MM_TRUE once firmware opened an SRAM block to Non-secure. */
+mm_bool stm32h5_mpcbb_any_nonsecure(void);
+enum mm_sec_state stm32h5_access_sec(mm_u32 addr);
+/* TZEN: MM_FALSE with --no-tz or a Non-secure image. */
+mm_bool stm32h5_trustzone_enabled(void);
 mm_u8 stm32h5_gpio_get_af(int bank, int pin);
 mm_u8 stm32h5_gpio_get_mode(int bank, int pin);
 

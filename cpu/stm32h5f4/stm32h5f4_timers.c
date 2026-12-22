@@ -40,6 +40,11 @@ void mm_stm32h5f4_timers_tick(mm_u64 cycles)
     stm32_timers_tick(&g_timers, cycles);
 }
 
+mm_u64 mm_stm32h5f4_timers_cycles_until_event(void)
+{
+    return stm32_timers_cycles_until_event(&g_timers);
+}
+
 void mm_stm32h5f4_timers_input_edge(mm_u32 tim, int ti, mm_bool rising, mm_u64 late_cycles)
 {
     stm32_timers_input_edge(&g_timers, tim, ti, rising, late_cycles);

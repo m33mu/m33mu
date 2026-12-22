@@ -42,7 +42,7 @@ build/m33mu --gdb --gdb-symbols firmware.elf firmware.bin
 - `--call-trace`: log calls, returns, interrupts, and TrustZone SG transitions
 - `--quit-on-faults`: terminate when the first fault is raised
 - `--timeout <seconds>`: force a host-side timeout. On expiry the CPU state (PC, LR, SP, xPSR, mode, secure state and r0-r12) is written to stderr before exit, so a hang in an unattended run says where it hung.
-- `--no-realtime`: run virtual time as fast as the host allows instead of pacing it against the wall clock. Instructions run back to back and a core in WFI/WFE jumps straight to its next SysTick deadline (or steps 200 us of virtual time when none is armed), so firmware delays and idle periods cost almost no wall time. The guest cannot tell the difference: SysTick, timers, watchdogs and the DWT cycle counter all count virtual cycles. Whatever sits in wall time outside the emulator can: PTY/terminal input arrives at an arbitrary virtual time, TAP/VDE/USB peers see the guest's timeouts expire early, and a guest idling with no SysTick while waiting for host input spins a host core. `--timeout` stays wall-clock. See [CI and automated testing](ci-testing.md#--no-realtime).
+- `--no-realtime`: run virtual time as fast as the host allows instead of pacing it against the wall clock. Instructions run back to back and a core in WFI/WFE jumps straight to its next SysTick deadline or RTC interrupt (or steps 200 us of virtual time when neither is armed), so firmware delays and idle periods cost almost no wall time. The guest cannot tell the difference: SysTick, timers, watchdogs and the DWT cycle counter all count virtual cycles. Whatever sits in wall time outside the emulator can: PTY/terminal input arrives at an arbitrary virtual time, TAP/VDE/USB peers see the guest's timeouts expire early, and a guest idling with no SysTick while waiting for host input spins a host core. `--timeout` stays wall-clock. See [CI and automated testing](ci-testing.md#--no-realtime).
 - `--rng-seed <n>`: fix the stream every modeled RNG peripheral draws from, making a run reproducible. Without it a seed is drawn from the host and announced on stderr, so any run can be replayed.
 - `--expect-bkpt <imm>`: turn a firmware BKPT into a pass/fail test signal
 - `--capstone`: cross-check decode/execute behavior against Capstone
@@ -175,6 +175,37 @@ Replay recorded voltage traces onto GPIO inputs. See
 - `--signal-watch:target=<PXn>`: record pin `PXn` (repeatable, up to 32). Required with
   `--signal-record`
 
+## RTC And Backup Domain
+
+The backup domain (RTC, backup registers, `RCC_BDCR`, `PWR_BDCR`, backup SRAM) is modelled
+on `stm32h563`, `stm32h533` and `stm32h5f4`. Either option on another CPU exits with 1.
+Without them each run starts with a clock that was never set. A system reset keeps the
+domain and applies neither option again.
+
+- `--rtc:start=<YYYY-MM-DDThh:mm:ss>[Z]`: set the RTC calendar at the start of the run, as if
+  an earlier run had set it. Years 2001 to 2099; the week day is computed. The digits go
+  into the calendar as they are, and a time zone offset such as `+02:00` is rejected. Only
+  the calendar is set: in a new domain the time stands still until the firmware starts the
+  RTC clock. Flags and alarms do not change
+- `--backup:file=<path>[:off=<seconds>]`: keep the backup domain in a file. A missing file
+  is a first power-on and is created at the first save. An existing file is loaded as after
+  a power loss with VBAT present, which lasted `off` seconds (0 to 315360000, default 0):
+  - the RTC advances by `off` seconds only if it runs on LSE; alarms and wake-ups that fall
+    into that time have set their flags
+  - the backup SRAM keeps its contents only if the firmware set `PWR_BDCR.BREN`
+
+  The file is saved at the end of the run and at each system reset. `--timeout`, SIGINT,
+  SIGTERM and SIGKILL do not save it. A file that is damaged or made for another CPU ends
+  the run with 1 and is left as it is; a file that cannot be written also gives exit
+  code 1. Two processes must not share a file
+- With both options `--rtc:start` replaces the calendar of the file in every run. To set
+  the clock once, give it only in the first run
+
+```sh
+build/m33mu --cpu stm32h563 --rtc:start=2026-03-01T12:00:00 --backup:file=state.bkp app.bin
+build/m33mu --cpu stm32h563 --backup:file=state.bkp:off=3600 app.bin
+```
+
 ## TrustZone / Memory / Flash Options
 
 - `--no-tz`: run without TrustZone protections for the session
@@ -223,6 +254,7 @@ Replay recorded voltage traces onto GPIO inputs. See
 - `M33MU_NVIC_TRACE=1`
 - `M33MU_SYSTICK_TRACE=1`
 - `M33MU_SLEEP_TRACE=1`
+- `M33MU_RTC_TRACE=1`: print RTC clock changes, resets, set times and flags (STM32H5)
 - `M33MU_PROT_TRACE=1..3`
 - `M33MU_STM32H5_IDCODE=<hex|decimal>`: replace the STM32H5 DBGMCU_IDCODE value (e.g. `0x10016484`)
 - `M33MU_STM32L5_OPTR=<hex|decimal>`: the STM32L552 `FLASH_OPTR` the part powers up with (default `0x9F4F70AA`: TZEN=1, DBANK=1, RDP level 0); `--optbyte OPTR=` overrides it

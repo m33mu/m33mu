@@ -45,6 +45,7 @@
 
 #define DIER_UIE (1u << 0)
 #define DIER_TIE (1u << 6)
+#define DIER_EVENTS 0x1F1Fu            /* UIE, CCxIE, UDE, CCxDE */
 #define SR_UIF   (1u << 0)
 #define SR_TIF   (1u << 6)
 #define EGR_UG   (1u << 0)
@@ -647,6 +648,39 @@ void stm32_timers_tick(struct stm32_timers_state *state, mm_u64 cycles)
     if (state->soc != 0 && state->soc->watchdog_tick != 0) {
         state->soc->watchdog_tick(cycles);
     }
+}
+
+static mm_u64 tim_cycles_to_event(const struct stm32_timer_inst *t)
+{
+    mm_bool wanted = (t->dier & DIER_EVENTS) != 0u;
+    mm_u64 cycles;
+    int c;
+
+    if ((t->cr1 & CR1_CEN) == 0u || !tim_clock_enabled(t)) {
+        return (mm_u64)-1;
+    }
+    for (c = 1; c <= 4; ++c) {
+        if (tim_oc_tracked(t, c)) wanted = MM_TRUE;
+    }
+    if (!wanted) {
+        return (mm_u64)-1;
+    }
+    cycles = tim_ticks_to_event(t) * ((mm_u64)t->psc + 1u);
+    return cycles > t->psc_accum ? cycles - t->psc_accum : 1u;
+}
+
+mm_u64 stm32_timers_cycles_until_event(const struct stm32_timers_state *state)
+{
+    mm_u64 best = (mm_u64)-1;
+    size_t i;
+    if (state == 0) {
+        return best;
+    }
+    for (i = 0; i < sizeof(state->timers) / sizeof(state->timers[0]); ++i) {
+        mm_u64 cycles = tim_cycles_to_event(&state->timers[i]);
+        if (cycles < best) best = cycles;
+    }
+    return best;
 }
 
 void stm32_timers_init(struct stm32_timers_state *state,

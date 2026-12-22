@@ -285,7 +285,7 @@ Example:
 .BR --no-realtime
 Run virtual time as fast as the host allows instead of pacing it against the wall clock.
 
-By default the emulator never lets virtual time run ahead of host time: it sleeps whenever the guest gets ahead, and a core waiting in WFI or WFE costs as much wall time as the wait it models. With this option the sleeps are gone. Instructions run back to back, and a sleeping core jumps straight to its next SysTick deadline, or advances in steps of 200 microseconds of virtual time when no SysTick is armed. A firmware that waits ten virtual seconds finishes in a fraction of a wall second.
+By default the emulator never lets virtual time run ahead of host time: it sleeps whenever the guest gets ahead, and a core waiting in WFI or WFE costs as much wall time as the wait it models. With this option the sleeps are gone. Instructions run back to back, and a sleeping core jumps straight to its next SysTick deadline or RTC interrupt, or advances in steps of 200 microseconds of virtual time when neither is armed. A firmware that waits ten virtual seconds finishes in a fraction of a wall second.
 
 Everything the guest can observe is clocked by virtual cycles (SysTick, timers, watchdogs, the DWT cycle counter), so the firmware behaves the same with or without the option, and runs are reproducible given the same images, inputs and
 .BR --rng-seed .
@@ -635,6 +635,46 @@ Record pin
 May be repeated, up to 32 pins. Required with
 .BR --signal-record .
 .TP
+.BR --rtc:start= YYYY-MM-DDThh:mm:ss [ Z ]
+Set the RTC calendar at the start of the run, years 2001 to 2099.
+The digits go into the calendar as they are; a time zone offset is rejected.
+Only the calendar is set: in a new backup domain the time stands still until the
+firmware starts the RTC clock.
+With
+.B --backup:file
+it replaces the calendar of the file in every run.
+Only on
+.BR stm32h563 ,
+.B stm32h533
+and
+.BR stm32h5f4 .
+.TP
+.BR --backup:file= PATH [ :off=SECONDS ]
+Keep the backup domain (RTC, backup registers, RCC_BDCR, PWR_BDCR, backup SRAM) in a file.
+A missing file is a first power\-on and is created at the first save.
+An existing file is loaded as after a power loss with VBAT present that lasted
+.B off
+seconds, 0 to 315360000 (default 0).
+The RTC advances by that time only if it runs on LSE, and the backup SRAM is kept only if
+the firmware set PWR_BDCR.BREN.
+
+The file is saved at the end of the run and at each system reset, but not when
+.B --timeout
+or a signal ends the run.
+A file that is damaged or made for another CPU exits with status 1 and is left as it is;
+a file that cannot be written also gives status 1.
+Only on
+.BR stm32h563 ,
+.B stm32h533
+and
+.BR stm32h5f4 .
+
+Example:
+
+.RS
+.B m33mu --cpu stm32h563 --backup:file=state.bkp:off=3600 app.bin
+.RE
+.TP
 .BR --atecc608:SPIx:cs=GPIONAME[:file=PATH]
 Attach a Microchip ATECC608A secure element simulator to the selected SPI bus.
 Requires Rust plugin support (cargo must be available at build time).
@@ -699,6 +739,9 @@ When set to 1, trace SysTick register access and tick behavior.
 .TP
 .B M33MU_SLEEP_TRACE
 When set to 1, trace WFE/WFI sleep and wake decisions.
+.TP
+.B M33MU_RTC_TRACE
+When set to 1, print RTC clock changes, resets, set times and flags (STM32H5).
 .TP
 .B M33MU_PROT_TRACE
 Print SAU/MPU attribution decisions.

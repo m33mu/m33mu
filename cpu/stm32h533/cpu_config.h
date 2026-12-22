@@ -46,8 +46,7 @@ static const struct mm_ram_region STM32H533_RAM_REGIONS[] = {
     { 0x0A000000u, 0x0A000000u, 0x00020000u, -1, 0u },
     { 0x30000000u, 0x20000000u, 0x00020000u, 0, 0u }, /* SRAM1 128 KB */
     { 0x30020000u, 0x20020000u, 0x00014000u, 1, 0u }, /* SRAM2 80 KB */
-    { 0x30034000u, 0x20034000u, 0x00010000u, 2, 0u }, /* SRAM3 64 KB */
-    { 0x50036400u, 0x40036400u, 0x00000800u, -1, 0u } /* BKPSRAM 2 KB */
+    { 0x30034000u, 0x20034000u, 0x00010000u, 2, 0u }  /* SRAM3 64 KB */
 };
 
 #define STM32H533_RAM_REGION_COUNT (sizeof(STM32H533_RAM_REGIONS) / sizeof(STM32H533_RAM_REGIONS[0]))
@@ -76,6 +75,7 @@ static const struct mm_ram_region STM32H533_RAM_REGIONS[] = {
 #define STM32H533_ADC_RESET              stm32h5_adc_reset
 #define STM32H533_ADC_TICK               stm32h5_adc_tick
 #define STM32H533_ADC_CYCLES_UNTIL_EVENT stm32h5_adc_cycles_until_event
+#define STM32H533_BACKUP      (&stm32h5_backup_h533)
 
 #define STM32H533_FLAGS (MM_TARGET_FLAG_NVM_WRITEONCE | MM_TARGET_FLAG_FPU)
 
