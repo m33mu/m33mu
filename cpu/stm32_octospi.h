@@ -49,7 +49,8 @@ struct stm32_octospi_soc {
     /* Device on chip select ncs (0 = NCS1); 0: nothing answers. No side effects. */
     const struct mm_octospi_dev *(*device)(mm_u32 index, mm_u32 ncs);
     void (*acquire)(mm_u32 index, mm_u32 ncs);          /* before each begin; may be 0 */
-    void (*window_access)(mm_u32 index, mm_u32 offset); /* before a good access; may be 0 */
+    /* MM_FALSE: read 0, ignore the write; may be 0. */
+    mm_bool (*window_allowed)(mm_u32 index, mm_u32 offset, mm_u32 size_bytes);
     enum stm32_dma_req_result (*dma_request)(mm_u32 line);  /* 0: no requests */
 };
 

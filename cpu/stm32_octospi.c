@@ -887,9 +887,6 @@ static mm_u32 window_move(struct stm32_octospi_state *s, enum stm32_octospi_open
     mm_u32 v = 0u;
     mm_u32 i;
 
-    if (s->soc->window_access != 0) {
-        s->soc->window_access(s->soc->index, offset);
-    }
     if (s->open != want || s->cur_addr != offset) {
         close_transaction(s);
         s->cur_addr = offset;
@@ -944,12 +941,23 @@ static mm_bool window_peek_value(const struct stm32_octospi_state *s, mm_u32 off
     return MM_TRUE;
 }
 
+static mm_bool window_blocked(const struct stm32_octospi_state *s, mm_u32 offset,
+                              mm_u32 size_bytes)
+{
+    return s->soc->window_allowed != 0 &&
+           !s->soc->window_allowed(s->soc->index, offset, size_bytes);
+}
+
 static mm_bool window_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 *value_out)
 {
     struct stm32_octospi_state *s = (struct stm32_octospi_state *)opaque;
 
     if (mmio_peek_mode()) {
         return window_peek_value(s, offset, size_bytes, value_out);
+    }
+    if (value_out != 0 && window_blocked(s, offset, size_bytes)) {
+        *value_out = 0u;
+        return MM_TRUE;
     }
     if (value_out == 0 || window_refused(s, offset, size_bytes, MM_FALSE)) {
         return MM_FALSE;
@@ -962,6 +970,9 @@ static mm_bool window_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u
 {
     struct stm32_octospi_state *s = (struct stm32_octospi_state *)opaque;
 
+    if (window_blocked(s, offset, size_bytes)) {
+        return MM_TRUE;
+    }
     if (window_refused(s, offset, size_bytes, MM_TRUE)) {
         return MM_FALSE;
     }

@@ -147,6 +147,7 @@ static mm_bool g_clock;
 static mm_bool g_allowed;
 static mm_bool g_no_device;
 static mm_u32 g_window_calls;
+static mm_bool g_window_blocked;
 static mm_u32 g_acquires;
 static mm_u32 g_acquire_ncs;
 
@@ -257,12 +258,13 @@ static void cb_acquire(mm_u32 index, mm_u32 ncs)
     g_acquire_ncs = ncs;
 }
 
-static void cb_window(mm_u32 index, mm_u32 offset)
+static mm_bool cb_window(mm_u32 index, mm_u32 offset, mm_u32 size_bytes)
 {
-    if (index != 0u || offset >= STM32_OCTOSPI_WINDOW) {
+    if (index != 0u || size_bytes == 0u || offset >= STM32_OCTOSPI_WINDOW) {
         g_errors++;
     }
     g_window_calls++;
+    return !g_window_blocked;
 }
 
 static enum stm32_dma_req_result cb_dma(mm_u32 line)
@@ -343,6 +345,7 @@ static void setup_window(const struct stm32_octospi_soc *soc, mm_bool map_window
     g_allowed = MM_TRUE;
     g_no_device = MM_FALSE;
     g_window_calls = 0u;
+    g_window_blocked = MM_FALSE;
     g_acquires = 0u;
     g_acquire_ncs = ANY_CS;
     mm_nvic_init(&g_nvic);
@@ -1096,6 +1099,12 @@ static mm_bool test_memory_mapped(void)
     CHECK(rd(SR) == 0u && g_ntx == 0u);
     wr(AR, 0x1234u);
     CHECK(rd(AR) == 0u);
+    g_window_blocked = MM_TRUE;
+    v = 1u;
+    CHECK(win_rd(0x100u, 4u, &v) && v == 0u && win_wr(0x100u, 4u, 0x55u));
+    CHECK(rd(SR) == 0u && g_ntx == 0u);
+    g_window_blocked = MM_FALSE;
+    g_window_calls = 0u;
     CHECK(win_rd(0x100u, 4u, &v) && v == expect_bytes(0x100u, 4u));
     CHECK(rd(SR) == BUSY && g_ntx == 1u && g_window_calls == 1u);
     CHECK(g_log[0].cmd.instr == 0x03u && g_log[0].cmd.addr == 0x100u);
@@ -1244,9 +1253,8 @@ static mm_bool refused(mm_u32 offset, mm_u32 size, mm_bool write)
 {
     mm_u32 v = 0u;
     mm_u32 sr = rd(SR);
-    mm_u32 calls = g_window_calls;
     mm_bool ok = write ? win_wr(offset, size, 0u) : win_rd(offset, size, &v);
-    return !ok && rd(SR) == sr && g_ntx == 0u && g_window_calls == calls;
+    return !ok && rd(SR) == sr && g_ntx == 0u;
 }
 
 static mm_bool test_refusals(void)

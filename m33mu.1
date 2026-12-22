@@ -518,6 +518,9 @@ Attach a PSRAM to an OCTOSPI port.
 .B type=octal
 has the APS6408L/APS256XX command set and 4M to 64M (default 32M).
 The contents are lost at exit.
+
+For both devices, Non\-secure code needs the window opened in GTZC MPCWM besides an
+SAU region; until then reads give 0 and writes are ignored, with one warning.
 .TP
 .BR --usb
 Enable the GadgetFS USB backend using the default UDC name

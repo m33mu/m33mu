@@ -775,8 +775,9 @@ static int check_mpcwm_case(const struct part *p, mm_u32 port, mm_u32 zone,
     mm_u32 win = port == 0u ? WIN1 : WIN2;
     mm_u32 wm = (port == 0u ? TZSC_MPCWM1 : TZSC_MPCWM5) + zone;
     mm_u32 other = port == 0u ? TZSC_MPCWM5 : TZSC_MPCWM1;
-    const char *name = port == 0u ? "[OCTOSPI1] warning: non-secure access to the window, but GTZC MPCWM1 "
-                                  : "[OCTOSPI2] warning: non-secure access to the window, but GTZC MPCWM5 ";
+    const char *name = port == 0u ? "[OCTOSPI1] warning: GTZC MPCWM1 does not open"
+                                  : "[OCTOSPI2] warning: GTZC MPCWM5 does not open";
+    mm_u32 at = win + c->offset;
     mm_u32 before = count_warnings(name);
     mm_u32 v = 0u;
     int rc = 1;
@@ -795,8 +796,11 @@ static int check_mpcwm_case(const struct part *p, mm_u32 port, mm_u32 zone,
     CHECK(rd(wm) == c->cfgr && rd(wm + 4u) == c->range);
     enable_port(o, 22u);
     memory_mapped(o);
-    CHECK(mm_memmap_read(&g_map, MM_NONSECURE, win + c->offset, 4, &v));
-    CHECK(mm_memmap_read(&g_map, MM_NONSECURE, win + c->offset + 0x100u, 4, &v));
+    CHECK(win_wr(at, 4, 0x11223344u));
+    CHECK(mm_memmap_read(&g_map, MM_NONSECURE, at, 4, &v));
+    CHECK(v == (c->warnings != 0u ? 0u : 0x11223344u));
+    CHECK(mm_memmap_write(&g_map, MM_NONSECURE, at, 4, 0x55667788u));
+    CHECK(win_rd(at, 4) == (c->warnings != 0u ? 0x11223344u : 0x55667788u));
     CHECK(count_warnings(name) == before + c->warnings);
     rc = 0;
 out:
@@ -804,7 +808,7 @@ out:
     return rc;
 }
 
-static int test_mpcwm_warning(const struct part *p)
+static int test_mpcwm(const struct part *p)
 {
     static const struct mpcwm_case cases[] = {
         { MM_FALSE, 0u, 0u, 0u, 0u },
@@ -832,6 +836,53 @@ static int test_mpcwm_warning(const struct part *p)
         }
     }
     return 0;
+}
+
+static enum mm_sec_state attr_nonsecure(void *opaque, mm_u32 addr)
+{
+    (void)opaque;
+    (void)addr;
+    return MM_NONSECURE;
+}
+
+/* The transaction counts, not the CPU state: SAU attribution, DMA, range edge. */
+static int test_mpcwm_transaction(const struct part *p)
+{
+    const char *secure = "[OCTOSPI1] warning: GTZC MPCWM1 opens the range";
+    mm_u32 before = count_warnings(secure);
+    mm_u32 v = 0u;
+    int rc = 1;
+
+    if (setup(p, PSRAM, 0)) goto out;
+    wr(MPCBB1_SECCFGR, 0u);
+    enable_port(O1, 22u);
+    memory_mapped(O1);
+    CHECK(win_wr(WIN1, 4, 0x11223344u) && win_wr(WIN1 + 0x1FFFCu, 4, 0x11223344u));
+
+    mm_memmap_set_bus_attr(&g_map, attr_nonsecure, 0);
+    CHECK(win_rd(WIN1, 4) == 0u && win_wr(WIN1, 4, 0u));
+    mm_memmap_set_bus_attr(&g_map, 0, 0);
+    CHECK(win_rd(WIN1, 4) == 0x11223344u);
+
+    v = 0x55667788u;
+    memcpy(g_ram, &v, 4u);
+    dma_start(SINC | DINC, SWREQ, g_base, WIN1, 4u);
+    CHECK(win_rd(WIN1, 4) == 0x11223344u);
+    CHECK(count_warnings(secure) == before);
+
+    wr(TZSC_MPCWM1, 1u);
+    wr(TZSC_MPCWM1 + 4u, 0x00010000u);
+    dma_start(SINC | DINC, SWREQ, g_base, WIN1, 4u);
+    CHECK(mm_memmap_read(&g_map, MM_NONSECURE, WIN1, 4, &v) && v == 0x55667788u);
+    CHECK(mm_memmap_read(&g_map, MM_NONSECURE, WIN1 + 0x1FFFCu, 4, &v) && v == 0x11223344u);
+    CHECK(mm_memmap_read(&g_map, MM_NONSECURE, WIN1 + 0x1FFFEu, 4, &v) && v == 0u);
+    CHECK(count_warnings(secure) == before);
+    CHECK(win_rd(WIN1, 4) == 0x55667788u && win_rd(WIN1, 4) == 0x55667788u);
+    CHECK(count_warnings(secure) == before + 1u);
+    rc = 0;
+out:
+    teardown();
+    return rc;
 }
 
 static int test_reset(const struct part *p)
@@ -926,7 +977,8 @@ int main(void)
         { "two_ports", test_two_ports },
         { "ospim", test_ospim },
         { "gates", test_gates },
-        { "mpcwm_warning", test_mpcwm_warning },
+        { "mpcwm", test_mpcwm },
+        { "mpcwm_transaction", test_mpcwm_transaction },
         { "reset", test_reset },
         { "protection", test_protection },
     };

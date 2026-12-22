@@ -35,8 +35,8 @@ Goals:
 - Both ports at once on H5F4.
 
 Non-goals: executing code from the window (XIP), HyperBus transactions,
-dual-memory mode, signal timing, bandwidth, caches, OTFDEC on the new windows,
-enforcing MPCWM. See "Known limitations".
+dual-memory mode, signal timing, bandwidth, caches, OTFDEC on the new windows.
+See "Known limitations".
 
 ## Terms
 
@@ -105,7 +105,7 @@ The windows have no Secure alias (A p124) and the IDAU marks them Non-secure
 | The device rejects a wrong line mode or address length with one warning | It exposes a wrong driver configuration instead of returning plausible data |
 | Dummy cycles are not checked | Drivers disagree: ST's BSP uses latency - 1, Zephyr does not |
 | The windows are MMIO regions, present only when `--octospi` is given | `ram_regions` is static and always accessible; without the option nothing changes for existing `--spiflash:...:mmap=` users |
-| Non-secure access to a window that MPCWM does not open warns once per reset | With TZEN = 1 the window is Secure until MPCWM opens it (A p200, C p205). The RMs state an illegal-access event for a Non-secure write and a bus error for a fetch, but no result for a data read (A p197, C p202): that result is UNVERIFIED |
+| A Non-secure transaction to a range that MPCWM does not open reads 0, its writes are ignored, and it warns once per reset | With TZEN = 1 the window is Secure until MPCWM opens it (A p200, C p205). The RMs state an illegal-access event for a Non-secure write and a bus error for a fetch, but no result for a data read (A p197, C p202): reading 0 is a choice and UNVERIFIED |
 | A warm reset keeps device contents, busy time, WEL and QPI/address modes | The external device stays powered |
 | 66/99 ends a NOR operation in progress | The datasheet says so (W128 p60, W256 p78), and Zephyr resets the flash at start-up in case an erase was running |
 | `MUXEN` = 1 routes both instances to one port, without arbitration time | HAL_XSPIM_Config sets `MUXEN` for a single instance on the other's default port, and between the two calls of a port swap (l.2855, l.2947-2959) |
@@ -749,7 +749,8 @@ struct stm32_octospi_soc {
     /* Device on chip select ncs (0 = NCS1); 0: nothing answers. No side effects. */
     const struct mm_octospi_dev *(*device)(mm_u32 index, mm_u32 ncs);
     void (*acquire)(mm_u32 index, mm_u32 ncs);          /* before each begin; may be 0 */
-    void (*window_access)(mm_u32 index, mm_u32 offset); /* before a good access; may be 0 */
+    /* MM_FALSE: read 0, ignore the write; may be 0. */
+    mm_bool (*window_allowed)(mm_u32 index, mm_u32 offset, mm_u32 size_bytes);
     enum stm32_dma_req_result (*dma_request)(mm_u32 line);  /* 0: no requests */
 };
 
@@ -876,18 +877,21 @@ a new `<SOC>_OCTOSPI` macro from their `cpu_config.h`.
   with `SEN` = 1. With `SEN` = 1, `CFGR` also reads `LNGF` = 1 and `LNG` = 0x3FF, a
   model constant that makes HAL's calibration end at its first step. A plain
   store would make HAL_XSPI_DLYB_GetClockPeriod time out.
-- **MPCWM check** (`window_access`): once per reset and instance, at the first
-  Non-secure access. If some MPCBB block is Non-secure (new
-  `mm_bool stm32h5_mpcbb_any_nonsecure(void)` in `cpu/stm32h5_mmio.c`, over the
-  blocks the part has), which shows that TZEN = 1 firmware set up a Non-secure
-  world, and no enabled subregion (`SREN` = 1, `SEC` = 0 in the CFGR at +0x0 or +0x8, `START`/`LENGTH` in 128 KB
-  units at +0x4 or +0xC) of the secure TZSC block covers the address, print
-  `[OCTOSPI1] warning: non-secure access to the window, but GTZC MPCWM1 does not
-  open it: illegal on hardware`. The access goes on. The MPCBB condition keeps
-  `--no-tz` images quiet, as MPCBB resets to all secure. The first Non-secure access
-  uses up the check even when it prints nothing, so a later illegal one in the same
-  run is not reported. Only a target reset re-arms this check and the NCS2 warning,
-  `AHB4RSTR` does not.
+- **MPCWM** (`window_allowed`), checked before the controller sees the access. The
+  security is that of the bus transaction, from `mm_memmap_bus_sec`: the DMA side's
+  `SSEC`/`DSEC`, or the SAU attribution of the address for the CPU, so Secure code
+  is blocked too when it goes through a Non-secure SAU region. A range is open when
+  an enabled subregion (`SREN` = 1, `SEC` = 0 in the CFGR at +0x0 or +0x8,
+  `START`/`LENGTH` in 128 KB units at +0x4 or +0xC) of the secure TZSC block covers
+  its first and last byte.
+  - Non-secure and closed: reads 0, ignores the write, no device transaction.
+    Applies only if some MPCBB block is Non-secure (`stm32h5_mpcbb_any_nonsecure`
+    in `cpu/stm32h5_mmio.c`), which shows that TZEN = 1 firmware set up a Non-secure
+    world. MPCBB resets to all secure, so `--no-tz` images are not affected.
+  - Secure and open: illegal on hardware too (A p197, C p202), but works with a
+    warning.
+  - Each warning appears once per instance until a target reset; `AHB4RSTR` does
+    not re-arm it or the NCS2 warning.
 - The TUI clock list gets an AHB4 bus with `OCTOSPI1` and `OCTOSPI2`.
 
 ## Integration
@@ -1067,9 +1071,10 @@ and real devices (pattern: `stm32h5_adc_dma_test.c`):
   with an access between its two steps; both instances on one device; chip-select
   override.
 - Clock gate, `SECCFGR3` gate, `AHB4RSTR`, DLYB calibration sequence.
-- MPCWM warning, on each port and subregion: given once when closed, `SEC` = 1 or
-  just outside the range; absent inside the range or without a Non-secure MPCBB
-  block. Opening the range of the other port does not silence it.
+- MPCWM, on each port and subregion: Non-secure reads and writes blocked when
+  closed, `SEC` = 1 or just outside the range; not inside the range or without a
+  Non-secure MPCBB block. Opening the range of the other port does not help. The SAU
+  attribution and the DMA side decide, and a word across the edge is blocked.
 - Target reset keeps NOR busy time and PSRAM contents and the DMA bindings.
 - `mm_timer_adc_cycles_until_event` covers a poll.
 - Protection: `register_prot` on a fresh context, then `mm_prot_interceptor`: with
@@ -1105,6 +1110,8 @@ PSRAM part:
    half-word and word accesses in 64 KB spread over the 8 MB.
 3. Fill 4 KB by indirect DMA write (38h) and verify it memory-mapped.
 4. Fill 4 KB of the window with a memory-to-memory DMA and verify it.
+5. From Non-secure code in SRAM1 with an SAU region over the window: loads read 0 and
+   stores are ignored until MPCWM1 opens the range, then both work.
 
 SysTick (10 ms) bounds each WFI at about 3 s. It also wakes the CPU, so only the host
 tests show that `cycles_until_event` ends a WFI. EBh on the NOR sends the mode byte
@@ -1146,9 +1153,9 @@ done
 
 - **No XIP.** `mm_memmap_fetch_read16` never reads MMIO, so a fetch from a window
   faults. The ICACHE remap of external memory is not modelled either.
-- **MPCWM is checked only by a warning**, only for Non-secure accesses and once per
-  reset. On hardware a Secure transaction to a range opened to Non-secure is
-  illegal too (A p197, C p202); that is not reported.
+- **MPCWM**: the 0 of a blocked read is UNVERIFIED, no illegal-access event is
+  raised, and Secure access to an open range only warns. Firmware that opens no
+  SRAM block to Non-secure is not checked. Privilege is not checked.
 - No caches: missing DCACHE maintenance between CPU and DMA use of the PSRAM does
   not show.
 - Transfers take no time, so throughput, DMA pacing and FIFO stalls cannot be
@@ -1178,7 +1185,7 @@ done
 
 | Choice | Default taken | Alternative |
 |---|---|---|
-| Non-secure window access without MPCWM setup | warn once, access works | warn, read 0 and ignore the write, like the register gate. The hardware result of a read is UNVERIFIED |
+| Read of a window range that MPCWM closes to Non-secure | reads 0, warns once | fault, if a board shows one |
 | Memory-mapped write with `WCCR.DQSE` = 0 in quad mode | warn once | fault, as ES0565 describes for H563 |
 | NOR busy time | typical datasheet values, `busy=` scales them | shorter default for faster runs |
 | Generic NOR identity | Winbond command set and ID EF 40 xx | another family |

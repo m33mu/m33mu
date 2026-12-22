@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "m33mu/mem_prot.h"
+#include "m33mu/memmap.h"
 #include "m33mu/mmio.h"
 #include "m33mu/nvic.h"
 #include "m33mu/octospi_dev.h"
@@ -63,8 +64,9 @@
 #define DLYB_CFGR_MASK     0x00007F0Fu
 #define DLYB_LOCKED        0x83FF0000u  /* LNGF = 1, LNG = 0x3FF */
 
-#define WARN_MPCWM         (1u << 0)
+#define WARN_MPCWM_NS      (1u << 0)
 #define WARN_NCS2          (1u << 1)
+#define WARN_MPCWM_S       (1u << 2)
 
 struct dlyb_state {
     mm_u32 cr;
@@ -141,6 +143,16 @@ static void octospi_acquire(mm_u32 index, mm_u32 ncs)
     }
 }
 
+static void warn_window(mm_u32 index, mm_u32 bit, mm_u32 mpcwm, const char *text)
+{
+    if ((g_warned[index] & bit) != 0u) {
+        return;
+    }
+    g_warned[index] |= bit;
+    fprintf(stderr, "[OCTOSPI%u] warning: GTZC MPCWM%u %s\n", (unsigned)index + 1u,
+            (unsigned)mpcwm, text);
+}
+
 static mm_bool mpcwm_opens(mm_u32 index, mm_u32 offset)
 {
     const mm_u32 *wm = stm32h5_tzsc_regs() + (index == 0u ? TZSC_MPCWM1 : TZSC_MPCWM5) / 4u;
@@ -159,19 +171,29 @@ static mm_bool mpcwm_opens(mm_u32 index, mm_u32 offset)
     return MM_FALSE;
 }
 
-/* A Non-secure MPCBB block tells TZEN = 1 firmware from a --no-tz image. */
-static void octospi_window_access(mm_u32 index, mm_u32 offset)
+/* A closed MPCWM blocks Non-secure transactions. A Non-secure MPCBB block tells
+ * TZEN = 1 firmware from a --no-tz image. */
+static mm_bool octospi_window_allowed(mm_u32 index, mm_u32 offset, mm_u32 size_bytes)
 {
-    if (mmio_active_sec() != MM_NONSECURE || (g_warned[index] & WARN_MPCWM) != 0u) {
-        return;
+    mm_bool nonsecure = mm_memmap_bus_sec((index == 0u ? WINDOW1 : WINDOW2) + offset) ==
+                        MM_NONSECURE;
+    mm_bool first = mpcwm_opens(index, offset);
+    mm_bool last = mpcwm_opens(index, offset + size_bytes - 1u);
+    mm_u32 mpcwm = index == 0u ? 1u : 5u;
+
+    if (!nonsecure) {
+        if (first || last) {
+            warn_window(index, WARN_MPCWM_S, mpcwm,
+                        "opens the range to non-secure: this secure access is illegal on hardware");
+        }
+        return MM_TRUE;
     }
-    g_warned[index] |= WARN_MPCWM;
-    if (!stm32h5_mpcbb_any_nonsecure() || mpcwm_opens(index, offset)) {
-        return;
+    if ((first && last) || !stm32h5_mpcbb_any_nonsecure()) {
+        return MM_TRUE;
     }
-    fprintf(stderr, "[OCTOSPI%u] warning: non-secure access to the window, but GTZC MPCWM%u "
-                    "does not open it: illegal on hardware\n",
-            (unsigned)index + 1u, index == 0u ? 1u : 5u);
+    warn_window(index, WARN_MPCWM_NS, mpcwm,
+                "does not open the range: non-secure access blocked");
+    return MM_FALSE;
 }
 
 static void octospi_dma_ready(void *ctx)
@@ -184,7 +206,7 @@ static const struct stm32_octospi_soc g_soc_1port[1] = {
         0u, "OCTOSPI1", 0x47001400u, WINDOW1, 78, 57u,
         0x30DF1FCFu, 0x30C000C8u, 0x071F3F0Bu, 0x001F0000u,
         octospi_clock_enabled, octospi_access_allowed, octospi_device,
-        octospi_acquire, octospi_window_access, stm32h5_dma_request
+        octospi_acquire, octospi_window_allowed, stm32h5_dma_request
     }
 };
 
@@ -193,13 +215,13 @@ static const struct stm32_octospi_soc g_soc_2port[2] = {
         0u, "OCTOSPI1", 0x47001400u, WINDOW1, 78, 57u,
         0x73DF1F4Fu, 0x71C00048u, 0x073F3F0Bu, 0x001F00FFu,
         octospi_clock_enabled, octospi_access_allowed, octospi_device,
-        octospi_acquire, octospi_window_access, stm32h5_dma_request
+        octospi_acquire, octospi_window_allowed, stm32h5_dma_request
     },
     {
         1u, "OCTOSPI2", 0x47002400u, WINDOW2, 150, 143u,
         0x73DF1F4Fu, 0x71C00048u, 0x073F3F0Bu, 0x001F00FFu,
         octospi_clock_enabled, octospi_access_allowed, octospi_device,
-        octospi_acquire, octospi_window_access, stm32h5_dma_request
+        octospi_acquire, octospi_window_allowed, stm32h5_dma_request
     }
 };
 

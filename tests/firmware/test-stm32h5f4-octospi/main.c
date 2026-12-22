@@ -18,6 +18,7 @@
 
 #define RCC_AHB1ENR             REG32(RCC_BASE + 0x88u)
 #define RCC_AHB1ENR_GPDMA1EN    (1u << 0)
+#define RCC_AHB1ENR_GTZC1EN     (1u << 24)
 #define RCC_AHB4ENR             REG32(RCC_BASE + 0x94u)
 #define RCC_AHB4ENR_OCTOSPI1EN  (1u << 20)
 #define RCC_AHB4ENR_OCTOSPI2EN  (1u << 21)
@@ -118,6 +119,22 @@
 #define TR2_SWREQ       (1u << 9)
 #define TR2_DREQ        (1u << 10)
 
+#define SAU_CTRL        REG32(0xE000EDD0u)
+#define SAU_RNR         REG32(0xE000EDD8u)
+#define SAU_RBAR        REG32(0xE000EDDCu)
+#define SAU_RLAR        REG32(0xE000EDE0u)
+
+#define MPCWM1_ACFGR    REG32(0x50032440u)
+#define MPCWM1_AR       REG32(0x50032444u)
+#define MPCWM_OPEN      1u                  /* SREN, SEC = 0 */
+#define MPCWM_8MB       (64u << 16)         /* from 0, in 128 KB units */
+
+/* 512 bytes of SRAM1 for the Non-secure code, clear of .bss and the stack. */
+#define NS_CODE_OFFSET  0x10000u
+#define NS_CODE_S       (0x30000000u + NS_CODE_OFFSET)
+#define NS_CODE_NS      (0x20000000u + NS_CODE_OFFSET)
+#define NS_CODE_SECCFGR REG32(0x50032D00u + 4u * (NS_CODE_OFFSET / 0x4000u))
+
 #define OP_RESET_ENABLE 0x66u
 #define OP_RESET        0x99u
 #define OP_READ_ID      0x9Fu
@@ -147,6 +164,7 @@
 #define FILL1_ADDR      0x301000u
 #define FILL2_ADDR      0x503000u
 #define COPY_ADDR       0x700800u
+#define NS_ADDR         0x600000u
 
 #define ADDR(p) ((uint32_t)(uintptr_t)(p))
 
@@ -611,6 +629,82 @@ static int memory_dma_to_window(uint32_t addr)
            (g_dma_flags & DMA_SR_ERRORS) == 0u;
 }
 
+static void sau_region(uint32_t index, uint32_t base, uint32_t size)
+{
+    SAU_RNR = index;
+    SAU_RBAR = base;
+    SAU_RLAR = (base + size - 0x20u) | 1u;
+}
+
+static void sau_enable(uint32_t on)
+{
+    SAU_CTRL = on;
+    __asm volatile("dsb\n isb");
+}
+
+/* ldr r0, [r0]; bx lr, then str r1, [r0]; bx lr. */
+static void ns_code_install(uint32_t window)
+{
+    REG32(NS_CODE_S) = 0x47706800u;
+    REG32(NS_CODE_S + 4u) = 0x47706001u;
+    __asm volatile("dsb");
+    NS_CODE_SECCFGR &= ~1u;
+    sau_region(0u, window, 0x800000u);
+    sau_region(1u, NS_CODE_NS, 0x200u);
+}
+
+/* Interrupts stay masked: there is no Non-secure stack. */
+static uint32_t ns_call(uint32_t entry, uint32_t addr, uint32_t value)
+{
+    register uint32_t r0 __asm("r0") = addr;
+    register uint32_t r1 __asm("r1") = value;
+    register uint32_t r3 __asm("r3") = entry;
+
+    sau_enable(1u);
+    __asm volatile("cpsid i\n blxns r3\n cpsie i"
+                   : "+r"(r0), "+r"(r1), "+r"(r3) : : "r2", "r12", "lr", "cc", "memory");
+    __asm volatile("dsb");
+    sau_enable(0u);
+    return r0;
+}
+
+static uint32_t ns_load(uint32_t addr)
+{
+    return ns_call(NS_CODE_NS, addr, 0u);
+}
+
+static void ns_store(uint32_t addr, uint32_t value)
+{
+    (void)ns_call(NS_CODE_NS + 4u, addr, value);
+}
+
+/* Non-secure code needs MPCWM besides the SAU. Closed again at the end, since
+ * the other parts are secure. A blocked load reads 0 in m33mu; the RM does not
+ * give the value. */
+static void nonsecure_part(uint32_t o, uint32_t window)
+{
+    uint32_t addr = window + NS_ADDR;
+
+    ns_code_install(window);
+    STEP(0x2c, psram_map(o));
+    REG32(addr) = 0x11223344u;
+    STEP(0x2d, ns_load(addr) == 0u);
+    ns_store(addr, 0x55667788u);
+    STEP(0x2e, REG32(addr) == 0x11223344u);
+
+    MPCWM1_AR = MPCWM_8MB;
+    MPCWM1_ACFGR = MPCWM_OPEN;
+    __asm volatile("dsb");
+    STEP(0x2f, ns_load(addr) == 0x11223344u);
+    ns_store(addr, 0x55667788u);
+    STEP(0x36, ns_load(addr) == 0x55667788u);
+
+    MPCWM1_ACFGR = 0u;
+    __asm volatile("dsb");
+    STEP(0x37, REG32(addr) == 0x55667788u);
+    STEP(0x38, ospi_unmap(o));
+}
+
 static void nor_part(uint32_t o, uint32_t window, uint32_t req)
 {
     uint32_t i;
@@ -662,6 +756,8 @@ static void psram_part(uint32_t o, uint32_t window, uint32_t req)
     STEP(0x29, memory_dma_to_window(window + FILL2_ADDR));
     STEP(0x2a, fill_matches(window + FILL2_ADDR, 0x5000u));
     STEP(0x2b, ospi_unmap(o));
+
+    nonsecure_part(o, window);
 }
 
 #ifndef OCTOSPI_ONE_PORT
@@ -688,7 +784,7 @@ static void copy_part(void)
 static void board_init(void)
 {
     crt_init();
-    RCC_AHB1ENR |= RCC_AHB1ENR_GPDMA1EN;
+    RCC_AHB1ENR |= RCC_AHB1ENR_GPDMA1EN | RCC_AHB1ENR_GTZC1EN;
 #ifdef OCTOSPI_ONE_PORT
     RCC_AHB4ENR |= RCC_AHB4ENR_OCTOSPI1EN;
 #else

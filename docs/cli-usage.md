@@ -132,6 +132,10 @@ The NOR has the quad Winbond W25Q-JV command set. Code cannot run from the
 window, and without `--octospi` accesses to it fault. An `--spiflash` `mmap=`
 range must not overlap a window.
 
+With TrustZone in use, Non-secure code needs the window opened in GTZC MPCWM1 (port
+1) or MPCWM5 (port 2) besides an SAU region. Until then reads give 0, writes are
+ignored, and a warning is printed once.
+
 With `--record`, use a scratch `file=`: stepping back over a store to an OCTOSPI
 register is a real write and can start a command that changes the NOR and its file.
 

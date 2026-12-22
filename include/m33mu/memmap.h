@@ -133,6 +133,8 @@ void mm_memmap_set_flash_writer(struct mm_memmap *map, mm_flash_write_cb fn, voi
 void mm_memmap_set_flash_ecc_check(struct mm_memmap *map, mm_flash_ecc_check_cb fn, void *opaque);
 void mm_memmap_set_flash_sector_secure(struct mm_memmap *map, mm_flash_sector_secure_cb fn, void *opaque);
 void mm_memmap_set_bus_attr(struct mm_memmap *map, mm_bus_attr_cb fn, void *opaque);
+/* Security of the bus transaction in progress at addr, for an MMIO handler. */
+enum mm_sec_state mm_memmap_bus_sec(mm_u32 addr);
 void mm_memmap_set_code_cache(struct mm_memmap *map, struct mm_code_cache *cc);
 void mm_memmap_set_write_observer(struct mm_memmap *map, mm_write_observer fn, void *opaque);
 mm_bool mm_memmap_configure_flash(struct mm_memmap *map, const struct mm_target_cfg *cfg, const mm_u8 *backing, mm_bool secure_view);
