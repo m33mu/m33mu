@@ -1446,6 +1446,7 @@ static void flash_apply_erase(mm_u32 cr_off, mm_u32 sr_off)
     }
     flash_set_busy(sr_off, MM_TRUE);
     memset(flash_ctl.flash + start, 0xFF, length);
+    mm_memmap_note_flash_write(flash_ctl.map, start, length);
     flash_set_busy(sr_off, MM_FALSE);
     flash_set_eop(sr_off);
     if (flash_ctl.persist != 0 && flash_ctl.persist->enabled) {
