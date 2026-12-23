@@ -409,6 +409,12 @@ mm_bool mm_memmap_events_enabled(void)
     return g_access_mode == MM_ACCESS_MODE_CPU && !mmio_peek_mode();
 }
 
+void mm_memmap_code_changed(struct mm_memmap *map, mm_u32 addr, mm_u32 size)
+{
+    if (map == 0 || map->code_cache == 0) return;
+    mm_code_cache_note_write(map->code_cache, addr, size);
+}
+
 enum mm_sec_state mm_memmap_bus_sec(mm_u32 addr)
 {
     const struct mm_memmap *map = g_current_map;

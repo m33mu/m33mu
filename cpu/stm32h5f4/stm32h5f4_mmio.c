@@ -34,6 +34,9 @@
  * one word per 16 KB: SRAM1..5 are 256/128/384/384/384 KB (RM0517 Table 6). */
 static const mm_u32 g_mpcbb_words[] = { 16u, 8u, 24u, 24u, 24u };
 
+/* GTZC_CFGR1..4 bits in stm32h5f4xx.h. */
+static const mm_u32 g_gtzc_events[] = { 0xFFFFFFFFu, 0xFF37FF3Fu, 0xBFFFFFF7u, 0xFFFF1FFFu };
+
 /* GPDMA channel interrupts are not contiguous here: channels 0..7 follow
  * each controller's base vector, channels 8..11 are grouped far above. */
 static const mm_u16 g_gpdma1_irq_map[12] = {
@@ -116,6 +119,7 @@ static const struct stm32h5_mmio_variant g_variant = {
 
     5u,          /* mpcbb_count: SRAM1..5 */
     g_mpcbb_words,
+    g_gtzc_events,
 
     11,          /* gpio_count: GPIOA..K */
     4u,          /* i2c_count */

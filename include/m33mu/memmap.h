@@ -182,6 +182,8 @@ enum mm_access_mode mm_memmap_access_mode(void);
 mm_bool mm_memmap_events_enabled(void);
 /* MM_TRUE in Master and Debug mode. */
 mm_bool mm_memmap_unfiltered(void);
+/* Drop the translated code of a range, for example after its execute permission changed. */
+void mm_memmap_code_changed(struct mm_memmap *map, mm_u32 addr, mm_u32 size);
 void mm_memmap_set_code_cache(struct mm_memmap *map, struct mm_code_cache *cc);
 /* Drops the translated code of a changed flash range, in every alias. */
 void mm_memmap_note_flash_write(struct mm_memmap *map, mm_u32 offset, mm_u32 size);

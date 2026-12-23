@@ -22,12 +22,14 @@
 #include <stdio.h>
 #include <string.h>
 #include "stm32h5_backup.h"
+#include "stm32h5_gtzc.h"
 #include "stm32h5_mmio.h"
 #include "stm32_rtc.h"
 #include "stm32_tamp.h"
 #include "stm32h533/stm32h533_timers.h"
 #include "stm32h563/stm32h563_timers.h"
 #include "stm32h5f4/stm32h5f4_timers.h"
+#include "m33mu/memmap.h"
 
 #define ALIAS_S_OFFSET   0x10000000u
 #define RTC_BASE         0x44007800u
@@ -229,7 +231,7 @@ static mm_bool sram_watermark_allows(mm_u32 addr, mm_u32 size_bytes)
     mm_bool open = (tz[TZSC_MPCWM4ACFGR / 4u] & (MPCWM_SREN | MPCWM_SEC)) == MPCWM_SREN &&
                    end > start;
 
-    if (!stm32h5_trustzone_enabled() || !stm32h5_mpcbb_any_nonsecure()) {
+    if (!stm32h5_trustzone_enabled() || mm_memmap_unfiltered()) {
         return MM_TRUE;
     }
     if (stm32h5_access_sec(addr) == MM_NONSECURE) {
@@ -238,6 +240,7 @@ static mm_bool sram_watermark_allows(mm_u32 addr, mm_u32 size_bytes)
         }
         backup_warn(WARN_MPCWM_NS, "GTZC MPCWM4 does not open the backup SRAM: "
                                    "non-secure access blocked");
+        stm32h5_gtzc_illegal_access(STM32H5_GTZC_EVENT_BKPSRAM);
         return MM_FALSE;
     }
     if (open && offset < end && offset + size_bytes > start) {
