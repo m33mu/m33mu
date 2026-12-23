@@ -237,11 +237,10 @@ and `dma_busy` (inside `adc_dma_service`), both in the ADC snapshot
   `Stop_DMA`/`Start_DMA` pair. Re-enabling the DMA channel does not re-arm it
   (RM0517 §30.4.26).
 - `DMAEN` with `dma_request` = NULL keeps the one-time warning.
-- The TZSC gate (`ADC12SEC`/`ADC3SEC`) reads `mmio_active_sec()`, which the
-  DMA access sets from the channel's source security: a non-secure channel
-  reading a secure ADC reads 0 without a bus error, as for CPU accesses
-  (RM0481 §5.4.2 lists a bus error only for illegal fetches; the read as
-  zero is the model's existing TZSC behaviour, docs/signal-injection-adc.md).
+- The TZSC gate (`ADC12SEC`/`ADC3SEC`) uses the security of the bus
+  transaction, for the DMA the channel's source security: a non-secure channel
+  reading a secure ADC reads 0 without a bus error, as for CPU accesses, and
+  raises a GTZC illegal-access event (docs/gtzc-illegal-access.md).
   `DR` is not read, so the FIFO is not popped: each new conversion still gets
   one zero beat (the no-pop guard only ends that service pass) until the FIFO
   fills and `OVR` stops the requests.
@@ -306,11 +305,10 @@ together with `EOC`. `stm32_gpdma` needs no tick and no next-event bound.
 Triggers (`TRIGSEL`/`TRIGM`), bursts > 1, `PFREQ`/`BREQ`/`DREQ`
 peripheral-side semantics (requests always pace the source side), 2D
 addressing (`TR3`/`BR2` load but are not applied), `PAM` ≠ 00, byte/halfword
-exchange, ports and priorities, privilege and GTZC (MPCBB/TZSC) checks and
-illegal-access events for DMA accesses (the ADC's own TZSC gate aside; the
-firmware fixtures below program legal attributes and do not depend on this),
-dual-ADC DMA
-(`CCR.MDMA`), DMA requests from other peripherals.
+exchange, ports and priorities, privilege checks, dual-ADC DMA (`CCR.MDMA`),
+DMA requests from other peripherals. On the H5 parts the GTZC filters DMA
+accesses to SRAM and TZSC peripherals and reports the refused ones, see
+docs/gtzc-illegal-access.md.
 
 ## Tests
 

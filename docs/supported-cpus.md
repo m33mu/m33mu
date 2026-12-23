@@ -20,6 +20,8 @@ These values are accepted by `--cpu`:
 
 ### STM32H5 flash notes
 
+For TrustZone, the GTZC and refused accesses see [gtzc-illegal-access.md](gtzc-illegal-access.md).
+
 - **Programming.** Stores with PG set collect in the 128-bit write buffer (`WBNE`
   while it waits); the flash word is programmed in one operation once all 16 bytes are
   in, or on `FW`, with the bytes never written left at 1. A store to another flash word
