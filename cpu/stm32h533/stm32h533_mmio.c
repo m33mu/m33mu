@@ -80,7 +80,7 @@ static const struct stm32h5_mmio_variant g_variant = {
     64u,         /* flash_sector_count */
     0x7fu,       /* flash_snb_mask */
     0x7fu,       /* flash_secwm_strt_mask */
-    4u,          /* flash_secbb_nregs */
+    1u,          /* flash_secbb_nregs */
 
     3u,          /* mpcbb_count: SRAM1..3 */
     g_mpcbb_words,
