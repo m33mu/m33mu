@@ -414,7 +414,7 @@ static int test_hardfault_respects_aspen_and_clears_control(void)
     scs.cpacr_s = 0x00f00000u;
     scs.fpccr = 0u;
 
-    if (!raise_hard_fault(&cpu, &map, &scs, 0x00000040u, cpu.xpsr)) {
+    if (!raise_hard_fault(&cpu, &map, &scs, 0x00000040u, cpu.xpsr, MM_SECURE)) {
         printf("hardfault_aspen: raise_hard_fault failed\n");
         return 1;
     }

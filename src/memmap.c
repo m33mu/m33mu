@@ -34,10 +34,23 @@ static struct mm_memmap *g_current_map = 0;
 static mm_bool g_dma_access = MM_FALSE;
 static enum mm_sec_state g_dma_sec = MM_NONSECURE;
 static enum mm_access_mode g_access_mode = MM_ACCESS_MODE_CPU;
+static mm_bool g_bus_error = MM_FALSE;
 
 #define MM_INTERCEPT_OK(map, type, sec, addr, size) \
     (g_dma_access || (map)->interceptor == 0 || \
      (map)->interceptor((map)->interceptor_opaque, (type), (sec), (addr), (size)))
+
+static enum mm_bus_verdict bus_filter_check(const struct mm_memmap *map,
+                                            enum mm_access_type type,
+                                            enum mm_sec_state sec,
+                                            mm_u32 addr, mm_u32 size)
+{
+    if (map->bus_filter == 0 || mm_memmap_unfiltered() ||
+        (map->bus_attr == 0 && !g_dma_access && sec == MM_SECURE)) {
+        return MM_BUS_OK;
+    }
+    return map->bus_filter(map->bus_filter_opaque, type, sec, addr, size);
+}
 
 static mm_bool read_buf_le(const mm_u8 *buf, mm_u32 offset, mm_u32 size, mm_u32 *value_out)
 {
@@ -304,6 +317,8 @@ void mm_memmap_init(struct mm_memmap *map, struct mmio_region *regions, size_t r
     map->flash_sector_secure_opaque = 0;
     map->bus_attr = 0;
     map->bus_attr_opaque = 0;
+    map->bus_filter = 0;
+    map->bus_filter_opaque = 0;
     map->write_observer = 0;
     map->write_observer_opaque = 0;
     map->code_cache = 0;
@@ -345,6 +360,21 @@ void mm_memmap_set_bus_attr(struct mm_memmap *map, mm_bus_attr_cb fn, void *opaq
     map->bus_attr_opaque = opaque;
 }
 
+void mm_memmap_set_bus_filter(struct mm_memmap *map, mm_bus_filter_cb fn, void *opaque)
+{
+    if (map == 0) return;
+    map->bus_filter = fn;
+    map->bus_filter_opaque = opaque;
+}
+
+mm_bool mm_memmap_take_bus_error(void)
+{
+    mm_bool pending = g_bus_error;
+
+    g_bus_error = MM_FALSE;
+    return pending;
+}
+
 enum mm_access_mode mm_memmap_set_access_mode(enum mm_access_mode mode)
 {
     enum mm_access_mode prev = g_access_mode;
@@ -379,6 +409,14 @@ enum mm_sec_state mm_memmap_bus_sec(mm_u32 addr)
         return map->bus_attr(map->bus_attr_opaque, addr);
     }
     return mmio_active_sec();
+}
+
+enum mm_sec_state mm_memmap_transaction_sec(const struct mm_memmap *map, enum mm_sec_state sec, mm_u32 addr)
+{
+    if (g_dma_access) {
+        return g_dma_sec;
+    }
+    return map->bus_attr != 0 ? map->bus_attr(map->bus_attr_opaque, addr) : sec;
 }
 
 /*
@@ -539,6 +577,10 @@ mm_bool mm_memmap_read(const struct mm_memmap *map, enum mm_sec_state sec, mm_u3
     if (!MM_INTERCEPT_OK(map, MM_ACCESS_READ, sec, addr, size)) {
         return MM_FALSE;
     }
+    if (bus_filter_check(map, MM_ACCESS_READ, sec, addr, size) != MM_BUS_OK) {
+        *value_out = 0u;
+        return MM_TRUE;
+    }
     /* Flash */
     if (map->flash.buffer != 0) {
         /* Try secure flash window. */
@@ -655,6 +697,9 @@ mm_bool mm_memmap_write(struct mm_memmap *map, enum mm_sec_state sec, mm_u32 add
     if (!MM_INTERCEPT_OK(map, MM_ACCESS_WRITE, sec, addr, size)) {
         return MM_FALSE;
     }
+    if (bus_filter_check(map, MM_ACCESS_WRITE, sec, addr, size) != MM_BUS_OK) {
+        return MM_TRUE;
+    }
     if (g_memwatch_enabled) {
         mm_u32 end = addr + size;
         mm_u32 w_end = g_memwatch_addr + g_memwatch_size;
@@ -767,22 +812,15 @@ mm_bool mm_memmap_write(struct mm_memmap *map, enum mm_sec_state sec, mm_u32 add
     return MM_FALSE;
 }
 
-mm_bool mm_memmap_fetch_read16(const struct mm_memmap *map, enum mm_sec_state sec, mm_u32 addr, mm_u32 *value_out)
+static mm_bool fetch16_mapped(const struct mm_memmap *map, mm_u32 addr, mm_u32 *value_out)
 {
     mm_u32 base;
     mm_u32 size_limit;
     mm_u32 offset;
     mm_u32 tmp;
-    if (map == 0) {
-        return MM_FALSE;
-    }
-    if (!MM_INTERCEPT_OK(map, MM_ACCESS_EXEC, sec, addr, 2u)) {
-        return MM_FALSE;
-    }
+
     /* Execute from flash only for now. */
     if (map->flash.buffer != 0) {
-        (void)sec;
-
         base = map->flash_base_s;
         size_limit = map->flash_size_s;
         if (size_limit == 0u && map->flash.length > 0u) {
@@ -840,6 +878,29 @@ mm_bool mm_memmap_fetch_read16(const struct mm_memmap *map, enum mm_sec_state se
     return MM_FALSE;
 }
 
+mm_bool mm_memmap_fetch_read16(const struct mm_memmap *map, enum mm_sec_state sec, mm_u32 addr, mm_u32 *value_out)
+{
+    enum mm_bus_verdict verdict;
+
+    g_bus_error = MM_FALSE;
+    if (map == 0) {
+        return MM_FALSE;
+    }
+    if (!MM_INTERCEPT_OK(map, MM_ACCESS_EXEC, sec, addr, 2u)) {
+        return MM_FALSE;
+    }
+    verdict = bus_filter_check(map, MM_ACCESS_EXEC, sec, addr, 2u);
+    if (verdict == MM_BUS_ERROR) {
+        g_bus_error = (g_access_mode == MM_ACCESS_MODE_CPU);
+        return MM_FALSE;
+    }
+    if (verdict == MM_BUS_RAZWI) {
+        *value_out = 0u;
+        return MM_TRUE;
+    }
+    return fetch16_mapped(map, addr, value_out);
+}
+
 mm_bool mm_memmap_read8(const struct mm_memmap *map, enum mm_sec_state sec, mm_u32 addr, mm_u8 *value_out)
 {
     mm_u32 base;
@@ -849,6 +910,10 @@ mm_bool mm_memmap_read8(const struct mm_memmap *map, enum mm_sec_state sec, mm_u
     }
     if (!MM_INTERCEPT_OK(map, MM_ACCESS_READ, sec, addr, 1u)) {
         return MM_FALSE;
+    }
+    if (bus_filter_check(map, MM_ACCESS_READ, sec, addr, 1u) != MM_BUS_OK) {
+        *value_out = 0u;
+        return MM_TRUE;
     }
     if (map->flash.buffer != 0) {
         base = map->flash_base_s;
@@ -939,6 +1004,9 @@ mm_bool mm_memmap_write8(struct mm_memmap *map, enum mm_sec_state sec, mm_u32 ad
     }
     if (!MM_INTERCEPT_OK(map, MM_ACCESS_WRITE, sec, addr, 1u)) {
         return MM_FALSE;
+    }
+    if (bus_filter_check(map, MM_ACCESS_WRITE, sec, addr, 1u) != MM_BUS_OK) {
+        return MM_TRUE;
     }
     if (map->ram.buffer != 0) {
         mm_u32 offset = 0;

@@ -46,6 +46,21 @@ enum mm_access_mode {
     MM_ACCESS_MODE_DEBUG
 };
 
+/* RAZWI: read 0 or drop the write. ERROR: bus error, for fetches only. */
+enum mm_bus_verdict {
+    MM_BUS_OK = 0,
+    MM_BUS_RAZWI,
+    MM_BUS_ERROR
+};
+
+/* Check after the interceptor. sec: the state of the CPU, for
+ * mm_memmap_transaction_sec(). */
+typedef enum mm_bus_verdict (*mm_bus_filter_cb)(void *opaque,
+                                                enum mm_access_type type,
+                                                enum mm_sec_state sec,
+                                                mm_u32 addr,
+                                                mm_u32 size);
+
 typedef mm_bool (*mm_access_interceptor)(void *opaque,
                                          enum mm_access_type type,
                                          enum mm_sec_state sec,
@@ -132,6 +147,8 @@ struct mm_memmap {
     void *flash_sector_secure_opaque;
     mm_bus_attr_cb bus_attr;
     void *bus_attr_opaque;
+    mm_bus_filter_cb bus_filter;
+    void *bus_filter_opaque;
     mm_write_observer write_observer;
     void *write_observer_opaque;
 };
@@ -145,6 +162,12 @@ void mm_memmap_set_flash_sector_secure(struct mm_memmap *map, mm_flash_sector_se
 void mm_memmap_set_bus_attr(struct mm_memmap *map, mm_bus_attr_cb fn, void *opaque);
 /* Security attribute of the bus transaction being served. */
 enum mm_sec_state mm_memmap_bus_sec(mm_u32 addr);
+/* Security of the transaction that the CPU in state sec, or the DMA, makes to addr. */
+enum mm_sec_state mm_memmap_transaction_sec(const struct mm_memmap *map, enum mm_sec_state sec, mm_u32 addr);
+/* Without a bus_attr resolver, the filter does not see Secure CPU accesses. */
+void mm_memmap_set_bus_filter(struct mm_memmap *map, mm_bus_filter_cb fn, void *opaque);
+/* MM_TRUE once after the bus filter refused a CPU fetch. */
+mm_bool mm_memmap_take_bus_error(void);
 /* Returns the previous mode. */
 enum mm_access_mode mm_memmap_set_access_mode(enum mm_access_mode mode);
 enum mm_access_mode mm_memmap_access_mode(void);
