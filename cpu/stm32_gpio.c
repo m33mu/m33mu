@@ -35,6 +35,48 @@ static mm_u32 gpio_mask_to_2bit(mm_u32 mask)
     return out;
 }
 
+static mm_u32 gpio_mask_to_4bit(mm_u32 mask)
+{
+    mm_u32 out = 0;
+    int i;
+    for (i = 0; i < 8; ++i) {
+        if ((mask & (1u << i)) != 0u) {
+            out |= (0xFu << (i * 4));
+        }
+    }
+    return out;
+}
+
+/* Bits of the register at off that the Non-secure alias can access. */
+static mm_u32 gpio_ns_mask(const struct stm32_gpio_state *g, mm_u32 off)
+{
+    mm_u32 sec = g->regs[STM32_GPIO_SECCFGR_OFFSET / 4] & 0xFFFFu;
+
+    switch (off) {
+    case STM32_GPIO_MODER_OFFSET:
+    case STM32_GPIO_OSPEEDR_OFFSET:
+    case STM32_GPIO_PUPDR_OFFSET:
+        return ~gpio_mask_to_2bit(sec);
+    case STM32_GPIO_AFRL_OFFSET:
+        return ~gpio_mask_to_4bit(sec);
+    case STM32_GPIO_AFRH_OFFSET:
+        return ~gpio_mask_to_4bit(sec >> 8);
+    case STM32_GPIO_BSRR_OFFSET:
+        return ~(sec | (sec << 16));
+    case STM32_GPIO_OTYPER_OFFSET:
+    case STM32_GPIO_IDR_OFFSET:
+    case STM32_GPIO_ODR_OFFSET:
+    case STM32_GPIO_LCKR_OFFSET:
+    case STM32_GPIO_BRR_OFFSET:
+    case STM32_GPIO_HSLVR_OFFSET:
+        return ~sec;
+    case STM32_GPIO_SECCFGR_OFFSET:
+        return 0u;
+    default:
+        return 0xFFFFFFFFu;
+    }
+}
+
 void stm32_gpio_update_pin_af(struct stm32_gpio_state *g)
 {
     mm_u32 afrl = g->regs[STM32_GPIO_AFRL_OFFSET / 4];
@@ -314,9 +356,7 @@ mm_bool stm32_gpio_read(void *opaque, mm_u32 offset, mm_u32 size_bytes,
 {
     struct stm32_gpio_ctx *ctx = (struct stm32_gpio_ctx *)opaque;
     struct stm32_gpio_state *g = ctx->gpio;
-    mm_u32 seccfgr = g->regs[STM32_GPIO_SECCFGR_OFFSET / 4];
     mm_u32 v = 0;
-    mm_u32 mask = ~seccfgr; /* pins accessible to NS */
 
     if (value_out == 0 || size_bytes == 0 || size_bytes > 4) return MM_FALSE;
     if (offset >= STM32_GPIO_REG_SIZE) return MM_FALSE;
@@ -333,20 +373,8 @@ mm_bool stm32_gpio_read(void *opaque, mm_u32 offset, mm_u32 size_bytes,
     }
 
     if (!ctx->is_secure_alias) {
-        if (offset == STM32_GPIO_SECCFGR_OFFSET) {
-            v = 0;
-        } else if (offset == STM32_GPIO_IDR_OFFSET || offset == STM32_GPIO_ODR_OFFSET ||
-                   offset == STM32_GPIO_BSRR_OFFSET || offset == STM32_GPIO_LCKR_OFFSET ||
-                   offset == STM32_GPIO_AFRL_OFFSET || offset == STM32_GPIO_AFRH_OFFSET ||
-                   offset == STM32_GPIO_BRR_OFFSET || offset == STM32_GPIO_HSLVR_OFFSET) {
-            v &= mask;
-        } else if (offset == STM32_GPIO_MODER_OFFSET || offset == STM32_GPIO_OSPEEDR_OFFSET ||
-                   offset == STM32_GPIO_PUPDR_OFFSET) {
-            mm_u32 m2 = gpio_mask_to_2bit(mask & 0xFFFFu);
-            v &= m2;
-        } else if (offset == STM32_GPIO_OTYPER_OFFSET) {
-            v &= mask;
-        }
+        mm_u32 byte = offset & 3u;
+        v &= (byte + size_bytes > 4u) ? 0u : gpio_ns_mask(g, offset - byte) >> (byte * 8u);
     }
 
     *value_out = v;
@@ -357,8 +385,6 @@ static mm_bool gpio_write_regs(struct stm32_gpio_ctx *ctx, mm_u32 offset, mm_u32
                                mm_u32 value)
 {
     struct stm32_gpio_state *g = ctx->gpio;
-    mm_u32 seccfgr = g->regs[STM32_GPIO_SECCFGR_OFFSET / 4];
-    mm_u32 mask = ~seccfgr;
     static mm_u32 lock_seq = 0;
 
     if (size_bytes == 0 || size_bytes > 4) return MM_FALSE;
@@ -368,50 +394,21 @@ static mm_bool gpio_write_regs(struct stm32_gpio_ctx *ctx, mm_u32 offset, mm_u32
         return MM_TRUE; /* WI if disabled */
     }
 
-    /* Non-secure alias write handling */
+    /* Reduce a Non-secure access to a word write that keeps the other bits. */
     if (!ctx->is_secure_alias) {
-        if (offset == STM32_GPIO_SECCFGR_OFFSET) {
-            return MM_TRUE; /* SECCFGR is Secure-only: WI */
-        }
-        if (offset == STM32_GPIO_BSRR_OFFSET) {
-            gpio_apply_bsrr(g, value, mask & 0xFFFFu);
-            gpio_refresh_pad_inputs(ctx);
+        mm_u32 byte = offset & 3u;
+        mm_u32 lanes = (size_bytes == 4u) ? 0xFFFFFFFFu : ((1u << (size_bytes * 8u)) - 1u);
+        mm_u32 allowed;
+
+        offset -= byte;
+        if (byte + size_bytes > 4u || offset == STM32_GPIO_SECCFGR_OFFSET ||
+            (offset == STM32_GPIO_LCKR_OFFSET && size_bytes != 4u)) {
             return MM_TRUE;
         }
-        if (offset == STM32_GPIO_BRR_OFFSET) {
-            gpio_apply_brr(g, value & 0xFFFFu, mask & 0xFFFFu);
-            gpio_refresh_pad_inputs(ctx);
-            return MM_TRUE;
-        }
-        if (offset == STM32_GPIO_AFRL_OFFSET || offset == STM32_GPIO_AFRH_OFFSET) {
-            mm_u32 af_mask = 0;
-            int base_pin = (offset == STM32_GPIO_AFRL_OFFSET) ? 0 : 8;
-            int i;
-            for (i = 0; i < 8; ++i) {
-                if ((mask & (1u << (base_pin + i))) != 0u) {
-                    af_mask |= (0xFu << (i * 4));
-                }
-            }
-            value &= af_mask;
-            g->regs[offset / 4] = (g->regs[offset / 4] & ~af_mask) | value;
-            stm32_gpio_update_pin_af(g);
-            return MM_TRUE;
-        }
-        if (offset == STM32_GPIO_MODER_OFFSET || offset == STM32_GPIO_OSPEEDR_OFFSET ||
-            offset == STM32_GPIO_PUPDR_OFFSET) {
-            mm_u32 m2 = gpio_mask_to_2bit(mask & 0xFFFFu);
-            value &= m2;
-            g->regs[offset / 4] = (g->regs[offset / 4] & ~m2) | value;
-            if (offset != STM32_GPIO_OSPEEDR_OFFSET) {
-                gpio_refresh_pad_inputs(ctx);
-            }
-            return MM_TRUE;
-        }
-        if (offset == STM32_GPIO_OTYPER_OFFSET) {
-            value &= mask;
-            g->regs[offset / 4] = (g->regs[offset / 4] & ~mask) | value;
-            gpio_refresh_pad_inputs(ctx);
-            return MM_TRUE;
+        allowed = (lanes << (byte * 8u)) & gpio_ns_mask(g, offset);
+        value = (value << (byte * 8u)) & allowed;
+        if (offset != STM32_GPIO_BSRR_OFFSET && offset != STM32_GPIO_BRR_OFFSET) {
+            value |= g->regs[offset / 4] & ~allowed;
         }
     }
 
