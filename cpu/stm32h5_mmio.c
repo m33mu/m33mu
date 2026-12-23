@@ -1479,7 +1479,6 @@ static enum mm_flash_tz_attr flash_sector_secure_cb(void *opaque,
                                                     mm_u32 byte_offset)
 {
     struct flash_state *f = (struct flash_state *)opaque;
-    const struct mm_target_cfg *cfg;
     mm_u32 bank_size;
 
     if (f == 0 || f->flash_size == 0u || FLASH_BANK_COUNT < 2u ||
@@ -1495,8 +1494,7 @@ static enum mm_flash_tz_attr flash_sector_secure_cb(void *opaque,
         return MM_FLASH_TZ_UNFILTERED;
     }
     /* TZEN=0 equivalent: no security attribution to enforce. */
-    cfg = mm_target_current_cfg();
-    if (cfg != 0 && cfg->tz_attr_for_addr == 0) {
+    if (!stm32h5_trustzone_enabled()) {
         return MM_FLASH_TZ_UNFILTERED;
     }
     return flash_sector_attr_secure(f, byte_offset) ? MM_FLASH_TZ_SECURE
@@ -1571,6 +1569,37 @@ static mm_bool flash_wrp_protected(mm_u32 offset, mm_u32 length)
     return MM_FALSE;
 }
 
+/* The flash TrustZone filter acts only on a part with its watermarks
+ * provisioned and TrustZone enabled: the rule reads follow in
+ * flash_sector_secure_cb, and writes must follow it too. */
+static mm_bool flash_tz_filter_active(void)
+{
+    return flash_secwm_provisioned() && stm32h5_trustzone_enabled();
+}
+
+static void flash_illegal_access(void *opaque)
+{
+    (void)opaque;
+    stm32h5_gtzc_illegal_access(STM32H5_GTZC_EVENT_FLASH);
+}
+
+/* A write or erase of a sector of the other security (RM0481 tables 60 and 61). */
+static mm_bool flash_tz_refuses(mm_u32 offset, mm_u32 length, mm_bool nonsecure)
+{
+    mm_u32 off;
+
+    if (!flash_tz_filter_active() || mm_memmap_unfiltered()) {
+        return MM_FALSE;
+    }
+    for (off = offset - offset % flash_sector_size(); off < offset + length; off += flash_sector_size()) {
+        if ((flash_sector_attr_secure(&flash_ctl, off) != MM_FALSE) == (nonsecure != MM_FALSE)) {
+            flash_illegal_access(0);
+            return MM_TRUE;
+        }
+    }
+    return MM_FALSE;
+}
+
 static void flash_apply_erase(mm_u32 cr_off, mm_u32 sr_off)
 {
     mm_u32 cr = flash_ctl.regs[cr_off / 4u];
@@ -1638,7 +1667,7 @@ static void flash_apply_erase(mm_u32 cr_off, mm_u32 sr_off)
                (unsigned long)start,
                (unsigned long)length);
     }
-    if (flash_wrp_protected(start, length)) {
+    if (flash_tz_refuses(start, length, cr_off == FLASH_NSCR) || flash_wrp_protected(start, length)) {
         /* rejected, nothing erased (RM0481 7.9.2) */
         flash_ctl.regs[sr_off / 4u] |= FLASH_FLAG_WRPERR;
         mm_flash_ops_protected(start, MM_TRUE);
@@ -1653,13 +1682,13 @@ static void flash_apply_erase(mm_u32 cr_off, mm_u32 sr_off)
     }
 }
 
-/* The flash TrustZone filter acts only on a part with its watermarks
- * provisioned and TrustZone enabled: the rule reads follow in
- * flash_sector_secure_cb, and writes must follow it too. */
-static mm_bool flash_tz_filter_active(void)
+/* The alias decides only when there is no attribute resolver, as for reads. */
+static mm_bool flash_write_nonsecure(enum mm_sec_state sec, mm_u32 addr, mm_bool ns_alias)
 {
-    const struct mm_target_cfg *cfg = mm_target_current_cfg();
-    return flash_secwm_provisioned() && cfg != 0 && cfg->tz_attr_for_addr != 0;
+    if (sec == MM_SECURE && flash_ctl.map != 0 && flash_ctl.map->bus_attr != 0) {
+        return mm_memmap_bus_sec(addr) == MM_NONSECURE;
+    }
+    return sec == MM_NONSECURE || ns_alias;
 }
 
 static void flash_wb_drop(void)
@@ -1787,9 +1816,10 @@ static mm_bool flash_write_cb(void *opaque, enum mm_sec_state sec, mm_u32 addr, 
                (unsigned long)size_bytes,
                (unsigned long)value);
     }
-    if (base == flash_ctl.base_ns && flash_tz_filter_active() &&
-            flash_sector_attr_secure(&flash_ctl, offset)) {
-        /* NS-alias write to a secure sector: write ignored (RM0517). */
+    if (flash_tz_refuses(offset, size_bytes, flash_write_nonsecure(sec, addr, base == flash_ctl.base_ns))) {
+        flash_ctl.regs[sr_off / 4u] |= FLASH_FLAG_WRPERR;
+        flash_wb_drop();
+        mm_flash_ops_protected(offset, MM_FALSE);
         return MM_TRUE;
     }
     if (!flash_is_unlocked(cr_off)) {
@@ -3202,6 +3232,7 @@ static void stm32h5_flash_bind_impl(struct mm_memmap *map,
     flash_sync_option_regs(&flash_ctl);
     mm_memmap_set_flash_writer(map, flash_write_cb, &flash_ctl);
     mm_memmap_set_flash_sector_secure(map, flash_sector_secure_cb, &flash_ctl);
+    mm_memmap_set_flash_reject(map, flash_illegal_access, 0);
 }
 
 static void stm32h5_otp_init_impl(const char *target_name)

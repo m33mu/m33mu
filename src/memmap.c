@@ -321,6 +321,8 @@ void mm_memmap_init(struct mm_memmap *map, struct mmio_region *regions, size_t r
     map->bus_attr_opaque = 0;
     map->bus_filter = 0;
     map->bus_filter_opaque = 0;
+    map->flash_reject = 0;
+    map->flash_reject_opaque = 0;
     map->ns_entry = 0;
     map->ns_entry_opaque = 0;
     map->write_observer = 0;
@@ -369,6 +371,13 @@ void mm_memmap_set_bus_filter(struct mm_memmap *map, mm_bus_filter_cb fn, void *
     if (map == 0) return;
     map->bus_filter = fn;
     map->bus_filter_opaque = opaque;
+}
+
+void mm_memmap_set_flash_reject(struct mm_memmap *map, mm_flash_reject_cb fn, void *opaque)
+{
+    if (map == 0) return;
+    map->flash_reject = fn;
+    map->flash_reject_opaque = opaque;
 }
 
 void mm_memmap_set_ns_entry(struct mm_memmap *map, mm_ns_entry_cb fn, void *opaque)
@@ -449,20 +458,27 @@ enum mm_sec_state mm_memmap_transaction_sec(const struct mm_memmap *map, enum mm
  * address is Secure, so even a non-secure-alias read issues a secure
  * transaction.  `alias_access` is the fallback when no resolver is installed.
  *
- * Debug-port accesses (mm_memmap_peek) deliberately skip this: on silicon the
+ * Master and Debug accesses skip this on targets with a bus filter: on silicon the
  * DAP reads both aliases regardless of attribution.
  */
 static mm_bool flash_tz_rejects(const struct mm_memmap *map, mm_u32 addr,
-                                mm_u32 offset, enum mm_sec_state alias_access)
+                                mm_u32 offset, mm_u32 size, enum mm_sec_state alias_access)
 {
     enum mm_flash_tz_attr attr;
+    enum mm_flash_tz_attr last;
+    enum mm_flash_tz_attr wanted;
     enum mm_sec_state access = alias_access;
+    mm_bool rejected;
 
     if (map->flash_sector_secure == 0) {
         return MM_FALSE;
     }
+    if (map->bus_filter != 0 && mm_memmap_unfiltered()) {
+        return MM_FALSE;
+    }
     attr = map->flash_sector_secure(map->flash_sector_secure_opaque, offset);
-    if (attr == MM_FLASH_TZ_UNFILTERED) {
+    last = map->flash_sector_secure(map->flash_sector_secure_opaque, offset + size - 1u);
+    if (attr == MM_FLASH_TZ_UNFILTERED && last == MM_FLASH_TZ_UNFILTERED) {
         return MM_FALSE;
     }
     if (g_dma_access) {
@@ -470,13 +486,13 @@ static mm_bool flash_tz_rejects(const struct mm_memmap *map, mm_u32 addr,
     } else if (map->bus_attr != 0) {
         access = map->bus_attr(map->bus_attr_opaque, addr);
     }
-    if (attr == MM_FLASH_TZ_SECURE) {
-        return (access == MM_SECURE) ? MM_FALSE : MM_TRUE;
+    wanted = (access == MM_SECURE) ? MM_FLASH_TZ_SECURE : MM_FLASH_TZ_NONSECURE;
+    rejected = (attr != MM_FLASH_TZ_UNFILTERED && attr != wanted) ||
+               (last != MM_FLASH_TZ_UNFILTERED && last != wanted);
+    if (rejected && map->flash_reject != 0) {
+        map->flash_reject(map->flash_reject_opaque);
     }
-    if (attr == MM_FLASH_TZ_NONSECURE) {
-        return (access == MM_SECURE) ? MM_TRUE : MM_FALSE;
-    }
-    return MM_FALSE;
+    return rejected;
 }
 
 void mm_memmap_set_flash_ecc_check(struct mm_memmap *map, mm_flash_ecc_check_cb fn, void *opaque)
@@ -598,7 +614,7 @@ mm_bool mm_memmap_read(const struct mm_memmap *map, enum mm_sec_state sec, mm_u3
             /* The secure alias issues a secure bus transaction: the flash TZ
              * filter reads it as zero when the target sector is attributed
              * non-secure. */
-            if (flash_tz_rejects(map, addr, offset, MM_SECURE)) {
+            if (flash_tz_rejects(map, addr, offset, size, MM_SECURE)) {
                 *value_out = 0u;
                 return MM_TRUE;
             }
@@ -616,7 +632,7 @@ mm_bool mm_memmap_read(const struct mm_memmap *map, enum mm_sec_state sec, mm_u3
             }
             if (addr >= base && (addr - base) + size <= size_limit) {
                 offset = addr - base;
-                if (flash_tz_rejects(map, addr, offset, MM_SECURE)) {
+                if (flash_tz_rejects(map, addr, offset, size, MM_SECURE)) {
                     *value_out = 0u;
                     return MM_TRUE;
                 }
@@ -638,7 +654,7 @@ mm_bool mm_memmap_read(const struct mm_memmap *map, enum mm_sec_state sec, mm_u3
             /* The NS alias issues a non-secure bus transaction whatever the
              * CPU security state: the flash TZ filter reads it as zero when
              * the target sector is attributed secure (RM0481). */
-            if (flash_tz_rejects(map, addr, offset, MM_NONSECURE)) {
+            if (flash_tz_rejects(map, addr, offset, size, MM_NONSECURE)) {
                 *value_out = 0u;
                 return MM_TRUE;
             }
@@ -941,7 +957,7 @@ mm_bool mm_memmap_read8(const struct mm_memmap *map, enum mm_sec_state sec, mm_u
         if (addr >= base && (addr - base) < size_limit) {
             mm_u32 flash_off = addr - base;
             /* See mm_memmap_read: S-alias reads of non-secure sectors are RAZ. */
-            if (flash_tz_rejects(map, addr, flash_off, MM_SECURE)) {
+            if (flash_tz_rejects(map, addr, flash_off, 1u, MM_SECURE)) {
                 *value_out = 0u;
                 return MM_TRUE;
             }
@@ -960,7 +976,7 @@ mm_bool mm_memmap_read8(const struct mm_memmap *map, enum mm_sec_state sec, mm_u
             }
             if (addr >= base && (addr - base) < size_limit) {
                 mm_u32 flash_off = addr - base;
-                if (flash_tz_rejects(map, addr, flash_off, MM_SECURE)) {
+                if (flash_tz_rejects(map, addr, flash_off, 1u, MM_SECURE)) {
                     *value_out = 0u;
                     return MM_TRUE;
                 }
@@ -980,7 +996,7 @@ mm_bool mm_memmap_read8(const struct mm_memmap *map, enum mm_sec_state sec, mm_u
         if (addr >= base && (addr - base) < size_limit) {
             mm_u32 flash_off = addr - base;
             /* See mm_memmap_read: NS-alias reads of secure sectors are RAZ. */
-            if (flash_tz_rejects(map, addr, flash_off, MM_NONSECURE)) {
+            if (flash_tz_rejects(map, addr, flash_off, 1u, MM_NONSECURE)) {
                 *value_out = 0u;
                 return MM_TRUE;
             }

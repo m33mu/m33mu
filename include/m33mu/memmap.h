@@ -61,6 +61,9 @@ typedef enum mm_bus_verdict (*mm_bus_filter_cb)(void *opaque,
                                                 mm_u32 addr,
                                                 mm_u32 size);
 
+/* Called when the flash TZ filter refuses a read. */
+typedef void (*mm_flash_reject_cb)(void *opaque);
+
 /* Called for a Non-secure fetch of a halfword that is not part of SG.
  * MM_FALSE refuses it. */
 typedef mm_bool (*mm_ns_entry_cb)(void *opaque, mm_u32 addr);
@@ -153,6 +156,8 @@ struct mm_memmap {
     void *bus_attr_opaque;
     mm_bus_filter_cb bus_filter;
     void *bus_filter_opaque;
+    mm_flash_reject_cb flash_reject;
+    void *flash_reject_opaque;
     mm_ns_entry_cb ns_entry;
     void *ns_entry_opaque;
     mm_write_observer write_observer;
@@ -172,6 +177,7 @@ enum mm_sec_state mm_memmap_bus_sec(mm_u32 addr);
 enum mm_sec_state mm_memmap_transaction_sec(const struct mm_memmap *map, enum mm_sec_state sec, mm_u32 addr);
 /* Without a bus_attr resolver, the filter does not see Secure CPU accesses. */
 void mm_memmap_set_bus_filter(struct mm_memmap *map, mm_bus_filter_cb fn, void *opaque);
+void mm_memmap_set_flash_reject(struct mm_memmap *map, mm_flash_reject_cb fn, void *opaque);
 void mm_memmap_set_ns_entry(struct mm_memmap *map, mm_ns_entry_cb fn, void *opaque);
 /* MM_TRUE once after the bus filter refused a CPU fetch. */
 mm_bool mm_memmap_take_bus_error(void);
