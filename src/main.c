@@ -406,11 +406,13 @@ static void dump_trace_tail(struct mm_cpu *cpu, struct mm_memmap *map, mm_u32 co
         mm_u32 hw2 = 0;
         mm_u32 insn = 0;
         mm_u32 len = 0;
+        enum mm_access_mode prev_mode;
         if (!mm_trace_undo_step(cpu, map)) {
             fprintf(stderr, "[TRACE_TAIL] no more history at step %lu\n", (unsigned long)i);
             break;
         }
         pc = cpu->r[15] & ~1u;
+        prev_mode = mm_memmap_set_access_mode(MM_ACCESS_MODE_DEBUG);
         if (mm_memmap_fetch_read16(map, cpu->sec_state, pc, &hw1)) {
             if (t32_is_32bit_prefix_local((mm_u16)hw1) &&
                 mm_memmap_fetch_read16(map, cpu->sec_state, pc + 2u, &hw2)) {
@@ -421,6 +423,7 @@ static void dump_trace_tail(struct mm_cpu *cpu, struct mm_memmap *map, mm_u32 co
                 len = 2u;
             }
         }
+        (void)mm_memmap_set_access_mode(prev_mode);
         fprintf(stderr,
                 "[TRACE_TAIL] #%lu pc=0x%08lx len=%lu insn=0x%08lx "
                 "r0=0x%08lx r1=0x%08lx r2=0x%08lx r3=0x%08lx "
@@ -447,6 +450,7 @@ static void dump_bytes(struct mm_memmap *map, enum mm_sec_state sec,
 {
     mm_u32 i;
     mm_u8 byte = 0;
+    enum mm_access_mode prev_mode = mm_memmap_set_access_mode(MM_ACCESS_MODE_DEBUG);
 
     fprintf(stderr, "[BKPT_DUMP] %s addr=0x%08lx len=%lu\n",
             label, (unsigned long)addr, (unsigned long)len);
@@ -464,6 +468,7 @@ static void dump_bytes(struct mm_memmap *map, enum mm_sec_state sec,
             fprintf(stderr, "\n");
         }
     }
+    (void)mm_memmap_set_access_mode(prev_mode);
 }
 
 static void dump_record_start_context(struct mm_cpu *cpu, struct mm_memmap *map)
@@ -833,6 +838,7 @@ static void apply_reset_view(struct mm_tui *tui,
     mm_u32 sp = 0;
     mm_u32 pc = 0;
     mm_u32 vtor = 0;
+    enum mm_access_mode prev_mode;
 
     mm_system_request_reset();
     printf("[EMULATION] Reset\n");
@@ -843,8 +849,10 @@ static void apply_reset_view(struct mm_tui *tui,
         return;
     }
     vtor = cpu->vtor_s;
+    prev_mode = mm_memmap_set_access_mode(MM_ACCESS_MODE_DEBUG);
     (void)mm_memmap_read(map, MM_SECURE, vtor, 4u, &sp);
     (void)mm_vector_read(map, MM_SECURE, vtor, MM_VECT_RESET, &pc);
+    (void)mm_memmap_set_access_mode(prev_mode);
     if (getenv("M33MU_RESET_TRACE")) {
         printf("[RESET] vtor=0x%08lx sp=0x%08lx pc=0x%08lx cpu.r15=0x%08lx cpu.r13=0x%08lx\n",
                (unsigned long)vtor, (unsigned long)sp, (unsigned long)pc,
@@ -1705,6 +1713,7 @@ static void timeout_dump_cpu(const struct mm_cpu *cpu, const char *tag)
         mm_u32 cfsr = 0, hfsr = 0, bfar = 0, mmfar = 0, fault_pc = 0;
         mm_u32 st_state = 0, st_blocks = 0, st_detail = 0;
         enum mm_sec_state sec = cpu->sec_state;
+        enum mm_access_mode prev_mode = mm_memmap_set_access_mode(MM_ACCESS_MODE_DEBUG);
         (void)mm_memmap_read(g_timeout_map, sec, 0xE000ED28u, 4u, &cfsr);
         (void)mm_memmap_read(g_timeout_map, sec, 0xE000ED2Cu, 4u, &hfsr);
         (void)mm_memmap_read(g_timeout_map, sec, 0xE000ED38u, 4u, &bfar);
@@ -1729,6 +1738,7 @@ static void timeout_dump_cpu(const struct mm_cpu *cpu, const char *tag)
                 }
             }
         }
+        (void)mm_memmap_set_access_mode(prev_mode);
         p = line;
         *p = '['; p++;
         p = timeout_str(p, tag);
@@ -3194,6 +3204,7 @@ static mm_bool raise_hard_fault(struct mm_cpu *cpu, struct mm_memmap *map, struc
 
     {
         mm_u32 cfsr_dbg = 0;
+        enum mm_access_mode prev_mode = mm_memmap_set_access_mode(MM_ACCESS_MODE_DEBUG);
         (void)mm_memmap_read(map, sec, 0xE000ED28u, 4u, &cfsr_dbg);
         printf("[HARDFLT] CFSR=0x%08lx fault_pc=0x%08lx handler=0x%08lx\n",
                (unsigned long)cfsr_dbg,
@@ -3215,6 +3226,7 @@ static mm_bool raise_hard_fault(struct mm_cpu *cpu, struct mm_memmap *map, struc
             }
             (void)mm_memmap_read(map, sec, handler & ~1u, 2u, &hw);
         }
+        (void)mm_memmap_set_access_mode(prev_mode);
     }
     if (g_quit_on_faults) {
         g_fault_pending = MM_TRUE;
@@ -3581,6 +3593,7 @@ static mm_bool raise_usage_fault(struct mm_cpu *cpu, struct mm_memmap *map, stru
            (unsigned long)cpu->psplim_ns);
         {
             mm_u32 cfsr_dbg = 0;
+            enum mm_access_mode prev_mode = mm_memmap_set_access_mode(MM_ACCESS_MODE_DEBUG);
             (void)mm_memmap_read(map, sec, 0xE000ED28u, 4u, &cfsr_dbg); /* SCB->CFSR */
             printf("[USGFLT] CFSR=0x%08lx\n", (unsigned long)cfsr_dbg);
             /* Dump the halfword at the reported fault PC for debugging decode vs fetch. */
@@ -3605,6 +3618,7 @@ static mm_bool raise_usage_fault(struct mm_cpu *cpu, struct mm_memmap *map, stru
                     printf("[USGFLT] mem16[0x%08lx] faulted\n", (unsigned long)(fault_pc & ~1u));
                 }
             }
+            (void)mm_memmap_set_access_mode(prev_mode);
         }
     if (g_quit_on_faults) {
         return MM_FALSE;

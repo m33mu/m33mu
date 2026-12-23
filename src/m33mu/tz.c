@@ -95,6 +95,8 @@ static void tz_warn_if_reset_vector_mismatch(struct mm_scs *scs, mm_u32 target)
     mm_u32 target_addr = target & ~1u;
     mm_u32 reset_addr;
     mm_u32 delta;
+    enum mm_access_mode prev_mode;
+    mm_bool ok;
 
     if (!tz_trace_enabled()) {
         return;
@@ -106,7 +108,10 @@ static void tz_warn_if_reset_vector_mismatch(struct mm_scs *scs, mm_u32 target)
     if (map == 0) {
         return;
     }
-    if (!mm_memmap_read(map, MM_NONSECURE, scs->vtor_ns + 4u, 4u, &reset)) {
+    prev_mode = mm_memmap_set_access_mode(MM_ACCESS_MODE_DEBUG);
+    ok = mm_memmap_read(map, MM_NONSECURE, scs->vtor_ns + 4u, 4u, &reset);
+    (void)mm_memmap_set_access_mode(prev_mode);
+    if (!ok) {
         return;
     }
     reset_addr = reset & ~1u;
@@ -132,6 +137,7 @@ static void tz_dump_words(const char *tag, struct mm_cpu *cpu, enum mm_sec_state
     mm_u32 addr, unsigned count)
 {
     struct mm_memmap *map;
+    enum mm_access_mode prev_mode;
     unsigned i;
 
     if (!tz_trace_enabled() || cpu == 0) {
@@ -144,6 +150,7 @@ static void tz_dump_words(const char *tag, struct mm_cpu *cpu, enum mm_sec_state
     }
 
     printf("[%s] sec=%d addr=0x%08lx", tag, (int)sec, (unsigned long)addr);
+    prev_mode = mm_memmap_set_access_mode(MM_ACCESS_MODE_DEBUG);
     for (i = 0; i < count; i++) {
         mm_u32 word;
         mm_bool ok;
@@ -155,6 +162,7 @@ static void tz_dump_words(const char *tag, struct mm_cpu *cpu, enum mm_sec_state
         }
         printf(" +%u=0x%08lx", i * 4u, (unsigned long)word);
     }
+    (void)mm_memmap_set_access_mode(prev_mode);
     printf("\n");
 }
 

@@ -850,6 +850,7 @@ mm_bool mm_trace_undo_step(struct mm_cpu *cpu, struct mm_memmap *map)
     mm_u32 i;
     mm_u32 idx;
     struct mm_trace_iter prev_it;
+    enum mm_access_mode prev_mode;
     if (!g_trace.enabled || cpu == 0 || map == 0) {
         return MM_FALSE;
     }
@@ -883,6 +884,7 @@ mm_bool mm_trace_undo_step(struct mm_cpu *cpu, struct mm_memmap *map)
     cpu->r[15] = view.pc | 1u;
     mm_cpu_set_active_sp(cpu, mm_cpu_get_active_sp(cpu));
 
+    prev_mode = mm_memmap_set_access_mode(MM_ACCESS_MODE_DEBUG);
     for (i = 0; i < view.mem_count; ++i) {
         const struct mm_trace_mem_delta *delta = &view.mem_deltas[i];
         mm_u32 addr = delta->addr;
@@ -892,6 +894,7 @@ mm_bool mm_trace_undo_step(struct mm_cpu *cpu, struct mm_memmap *map)
             (void)mm_memmap_write(map, cpu->sec_state, addr + j, 1u, delta->old_bytes[j]);
         }
     }
+    (void)mm_memmap_set_access_mode(prev_mode);
     prev_it = g_trace_rev_it;
     if (!mm_trace_iter_prev(&prev_it, &view)) {
         g_trace_rev_valid = MM_FALSE;

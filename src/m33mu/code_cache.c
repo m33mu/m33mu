@@ -432,11 +432,14 @@ struct mm_tb *mm_tb_build(struct mm_code_cache *cc,
     while (op_count < (sizeof(ops) / sizeof(ops[0]))) {
         struct mm_fetch_result f;
         struct mm_decoded d;
+        enum mm_access_mode prev_mode;
 
         if (op_count > 0u && mm_signal_is_trigger_pc(pc)) {
             break;
         }
+        prev_mode = mm_memmap_set_access_mode(MM_ACCESS_MODE_SPECULATIVE);
         f = mm_fetch_t32_memmap_at(map, sec, pc);
+        (void)mm_memmap_set_access_mode(prev_mode);
         if (f.fault) {
             break;
         }

@@ -5179,8 +5179,10 @@ enum mm_exec_status mm_execute_decoded(struct mm_execute_ctx *ctx)
                                             mm_u32 pop_count = 0;
                                             if (svc_stack_trace_enabled() && (mask & 0x0100u) != 0u) {
                                                 mm_u32 w0 = 0, w1 = 0;
+                                                enum mm_access_mode prev_mode = mm_memmap_set_access_mode(MM_ACCESS_MODE_DEBUG);
                                                 mm_bool ok0 = mm_memmap_read(&map, cpu.sec_state, sp, 4u, &w0);
                                                 mm_bool ok1 = mm_memmap_read(&map, cpu.sec_state, sp + 4u, 4u, &w1);
+                                                (void)mm_memmap_set_access_mode(prev_mode);
                                                 printf("[POP_PRE] pc=0x%08lx sp=0x%08lx word0=%s0x%08lx word1=%s0x%08lx\n",
                                                        (unsigned long)f.pc_fetch,
                                                        (unsigned long)sp,
@@ -5210,10 +5212,12 @@ enum mm_exec_status mm_execute_decoded(struct mm_execute_ctx *ctx)
                                                        (unsigned long)(cpu.xpsr & 0x1ffu));
                                                 {
                                                     mm_u32 w0 = 0, w1 = 0, w2 = 0, w3 = 0;
+                                                    enum mm_access_mode prev_mode = mm_memmap_set_access_mode(MM_ACCESS_MODE_DEBUG);
                                                     mm_bool ok0 = mm_memmap_read(&map, cpu.sec_state, sp_start, 4u, &w0);
                                                     mm_bool ok1 = mm_memmap_read(&map, cpu.sec_state, sp_start + 4u, 4u, &w1);
                                                     mm_bool ok2 = mm_memmap_read(&map, cpu.sec_state, sp_start + 8u, 4u, &w2);
                                                     mm_bool ok3 = mm_memmap_read(&map, cpu.sec_state, sp_start + 12u, 4u, &w3);
+                                                    (void)mm_memmap_set_access_mode(prev_mode);
                                                     printf("[POP_BEGIN] stack@sp: %s0x%08lx %s0x%08lx %s0x%08lx %s0x%08lx\n",
                                                            ok0 ? "" : "!!", (unsigned long)w0,
                                                            ok1 ? "" : "!!", (unsigned long)w1,

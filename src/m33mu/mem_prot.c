@@ -354,7 +354,7 @@ static void record_securefault(struct mm_prot_ctx *ctx, enum mm_access_type type
     mm_u32 bits;
     enum mm_sau_attr attr;
 
-    if (ctx == 0 || ctx->scs == 0) {
+    if (ctx == 0 || ctx->scs == 0 || mm_memmap_access_mode() != MM_ACCESS_MODE_CPU) {
         return;
     }
 
@@ -386,7 +386,7 @@ static void record_memfault(struct mm_prot_ctx *ctx, enum mm_sec_state sec, enum
     mm_u32 *mmfar;
     enum mm_sau_attr attr;
 
-    if (ctx == 0 || ctx->scs == 0) {
+    if (ctx == 0 || ctx->scs == 0 || mm_memmap_access_mode() != MM_ACCESS_MODE_CPU) {
         return;
     }
 

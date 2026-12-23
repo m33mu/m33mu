@@ -1595,7 +1595,10 @@ enum mm_web_error mm_web_read_memory(struct mm_web_session *session, mm_u32 addr
     if (session != g_web_active_session) return MM_WEB_INVALID_ARGUMENT;
     for (i = 0; i < len; ++i) {
         mm_u32 v = 0u;
-        if (!mm_memmap_read(&session->execution.map, MM_SECURE, addr + (mm_u32)i, 1u, &v)) {
+        enum mm_access_mode prev_mode = mm_memmap_set_access_mode(MM_ACCESS_MODE_DEBUG);
+        mm_bool ok = mm_memmap_read(&session->execution.map, MM_SECURE, addr + (mm_u32)i, 1u, &v);
+        (void)mm_memmap_set_access_mode(prev_mode);
+        if (!ok) {
             return MM_WEB_EXECUTION_FAULT;
         }
         out[i] = (mm_u8)v;
@@ -1610,7 +1613,10 @@ enum mm_web_error mm_web_write_memory(struct mm_web_session *session, mm_u32 add
     if (session == 0 || data == 0 || len > 65536u) return MM_WEB_INVALID_ARGUMENT;
     if (session != g_web_active_session) return MM_WEB_INVALID_ARGUMENT;
     for (i = 0; i < len; ++i) {
-        if (!mm_memmap_write(&session->execution.map, MM_SECURE, addr + (mm_u32)i, 1u, data[i])) {
+        enum mm_access_mode prev_mode = mm_memmap_set_access_mode(MM_ACCESS_MODE_DEBUG);
+        mm_bool ok = mm_memmap_write(&session->execution.map, MM_SECURE, addr + (mm_u32)i, 1u, data[i]);
+        (void)mm_memmap_set_access_mode(prev_mode);
+        if (!ok) {
             return MM_WEB_EXECUTION_FAULT;
         }
     }

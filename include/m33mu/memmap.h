@@ -36,6 +36,16 @@ enum mm_access_type {
     MM_ACCESS_EXEC = 2
 };
 
+/* Who makes the access. Speculative: checked, but nothing is recorded.
+ * Master: a bus master whose security is not modelled; no filter, no record.
+ * Debug: as Master, and register locks do not apply. */
+enum mm_access_mode {
+    MM_ACCESS_MODE_CPU = 0,
+    MM_ACCESS_MODE_SPECULATIVE,
+    MM_ACCESS_MODE_MASTER,
+    MM_ACCESS_MODE_DEBUG
+};
+
 typedef mm_bool (*mm_access_interceptor)(void *opaque,
                                          enum mm_access_type type,
                                          enum mm_sec_state sec,
@@ -135,6 +145,13 @@ void mm_memmap_set_flash_sector_secure(struct mm_memmap *map, mm_flash_sector_se
 void mm_memmap_set_bus_attr(struct mm_memmap *map, mm_bus_attr_cb fn, void *opaque);
 /* Security attribute of the bus transaction being served. */
 enum mm_sec_state mm_memmap_bus_sec(mm_u32 addr);
+/* Returns the previous mode. */
+enum mm_access_mode mm_memmap_set_access_mode(enum mm_access_mode mode);
+enum mm_access_mode mm_memmap_access_mode(void);
+/* MM_TRUE in CPU mode, outside a peek. */
+mm_bool mm_memmap_events_enabled(void);
+/* MM_TRUE in Master and Debug mode. */
+mm_bool mm_memmap_unfiltered(void);
 void mm_memmap_set_code_cache(struct mm_memmap *map, struct mm_code_cache *cc);
 void mm_memmap_set_write_observer(struct mm_memmap *map, mm_write_observer fn, void *opaque);
 mm_bool mm_memmap_configure_flash(struct mm_memmap *map, const struct mm_target_cfg *cfg, const mm_u8 *backing, mm_bool secure_view);
