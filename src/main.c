@@ -3348,10 +3348,13 @@ static mm_bool raise_hard_fault(struct mm_cpu *cpu, struct mm_memmap *map, struc
     cpu->xpsr = (fault_xpsr & 0xF8000000u) | 0x01000003u;
     cpu->r[14] = exc_ret_val;
     cpu->mode = MM_HANDLER;
-    if (handler_sec == MM_NONSECURE) {
-        cpu->control_ns &= ~0x2u;
-    } else {
-        cpu->control_s &= ~0x2u;
+    /* The other state's SPSEL belongs to its parked thread. */
+    if (handler_sec == sec) {
+        if (handler_sec == MM_NONSECURE) {
+            cpu->control_ns &= ~0x2u;
+        } else {
+            cpu->control_s &= ~0x2u;
+        }
     }
     cpu->sec_state = handler_sec;
     mm_scs_set_vectactive(scs, handler_sec, MM_VECT_HARDFAULT);
