@@ -30,6 +30,7 @@
 #include "stm32h5_eth.h"
 #include "stm32h5_adc.h"
 #include "stm32h5_backup.h"
+#include "stm32h5_mmio.h"
 #include "stm32h563/cpu_config.h"
 #include "stm32n657/stm32n657_mmio.h"
 #include "stm32n657/stm32n657_usart.h"

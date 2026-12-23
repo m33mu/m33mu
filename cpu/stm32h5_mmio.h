@@ -148,6 +148,8 @@ mm_bool stm32h5_iwdg_running(void);
 void stm32h5_sram2_erase(void);
 /* Timer output OCx of TIM2+tim (ch 1..4) onto the pins carrying it. */
 void mm_stm32h5_timer_output(mm_u32 tim, int ch, mm_u8 level, mm_u64 cycles_ahead);
+/* The IDAU gives the address the Non-secure callable attribute. */
+mm_bool stm32h5_idau_nsc(mm_u32 addr);
 mm_bool stm32h5_mpcbb_block_secure(int bank, mm_u32 block_index);
 /* Security of the bus transaction. Always Secure for a debugger. */
 enum mm_sec_state stm32h5_access_sec(mm_u32 addr);

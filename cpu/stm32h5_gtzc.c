@@ -445,6 +445,44 @@ mm_bool stm32h5_mpcbb_block_secure(int bank, mm_u32 block_index)
     return ((g.mpcbb[bank].seccfgr[word] >> (block_index % 32u)) & 1u) != 0u ? MM_TRUE : MM_FALSE;
 }
 
+/* The bank and block of an SRAM address in the Non-secure alias. */
+static mm_bool sram_find(const struct mm_memmap *map, mm_u32 addr, int *bank_out, mm_u32 *block_out)
+{
+    mm_u32 i;
+
+    for (i = 0u; i < map->ram_region_count; ++i) {
+        const struct mm_ram_region *r = &map->ram_regions[i];
+        if (r->mpcbb_index >= 0 && r->mpcbb_index < STM32H5_MPCBB_MAX &&
+            addr >= r->base_ns && addr - r->base_ns < r->size) {
+            *bank_out = r->mpcbb_index;
+            *block_out = (addr - r->base_ns) / MPCBB_BLOCK_SIZE;
+            return MM_TRUE;
+        }
+    }
+    return MM_FALSE;
+}
+
+static mm_bool sram_allows(const struct mm_memmap *map, enum mm_access_type type,
+                           enum mm_sec_state sec, mm_u32 addr)
+{
+    enum mm_sec_state bus_sec;
+    mm_bool secure;
+    mm_u32 block;
+    int bank;
+
+    if (!sram_find(map, addr & ~ALIAS_S_OFFSET, &bank, &block)) {
+        return MM_TRUE;
+    }
+    bus_sec = mm_memmap_transaction_sec(map, sec, addr);
+    secure = stm32h5_mpcbb_block_secure(bank, block);
+    if (secure == (bus_sec == MM_SECURE ? MM_TRUE : MM_FALSE) ||
+        (!secure && type != MM_ACCESS_EXEC && (g.mpcbb[bank].cr & MPCBB_SRWILADIS) != 0u)) {
+        return MM_TRUE;
+    }
+    stm32h5_gtzc_illegal_access(g_sram_event[bank]);
+    return MM_FALSE;
+}
+
 struct tzsc_block {
     mm_u32 base;
     mm_u32 size;
@@ -490,9 +528,21 @@ static enum mm_bus_verdict bus_filter(void *opaque, enum mm_access_type type,
 {
     const struct mm_memmap *map = (const struct mm_memmap *)opaque;
     mm_u32 area = (addr & ~ALIAS_S_OFFSET) >> 28;
+    mm_u32 last = addr + (size != 0u ? size - 1u : 0u);
+    mm_bool ok;
 
-    if (area != 4u || g_part == 0 || !stm32h5_trustzone_enabled() ||
-        tzsc_block_allows(map, sec, addr, size)) {
+    if ((area != 2u && area != 4u) || g_part == 0 || !stm32h5_trustzone_enabled()) {
+        return MM_BUS_OK;
+    }
+    if (area == 2u) {
+        ok = sram_allows(map, type, sec, addr);
+        if (addr / MPCBB_BLOCK_SIZE != last / MPCBB_BLOCK_SIZE && !sram_allows(map, type, sec, last)) {
+            ok = MM_FALSE;
+        }
+    } else {
+        ok = tzsc_block_allows(map, sec, addr, size);
+    }
+    if (ok) {
         return MM_BUS_OK;
     }
     return type == MM_ACCESS_EXEC ? MM_BUS_ERROR : MM_BUS_RAZWI;
