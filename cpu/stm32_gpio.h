@@ -65,6 +65,8 @@ struct stm32_gpio_ctx {
     int bank_index;
     mm_bool (*clock_enabled)(int bank);
     void (*exti_update)(int bank, mm_u32 old_level, mm_u32 new_level);
+    /* Optional: the access in progress is Non-secure. NULL: the alias decides. */
+    mm_bool (*nonsecure_access)(void);
 };
 
 void stm32_gpio_reset(struct stm32_gpio_state *gpio, int bank);

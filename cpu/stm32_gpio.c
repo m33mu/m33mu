@@ -47,7 +47,7 @@ static mm_u32 gpio_mask_to_4bit(mm_u32 mask)
     return out;
 }
 
-/* Bits of the register at off that the Non-secure alias can access. */
+/* Bits of the register at off that a Non-secure access can reach. */
 static mm_u32 gpio_ns_mask(const struct stm32_gpio_state *g, mm_u32 off)
 {
     mm_u32 sec = g->regs[STM32_GPIO_SECCFGR_OFFSET / 4] & 0xFFFFu;
@@ -75,6 +75,11 @@ static mm_u32 gpio_ns_mask(const struct stm32_gpio_state *g, mm_u32 off)
     default:
         return 0xFFFFFFFFu;
     }
+}
+
+static mm_bool gpio_nonsecure(const struct stm32_gpio_ctx *ctx)
+{
+    return ctx->nonsecure_access != 0 ? ctx->nonsecure_access() : !ctx->is_secure_alias;
 }
 
 void stm32_gpio_update_pin_af(struct stm32_gpio_state *g)
@@ -372,7 +377,7 @@ mm_bool stm32_gpio_read(void *opaque, mm_u32 offset, mm_u32 size_bytes,
         v &= ~gpio_analog_pins_mask(g);
     }
 
-    if (!ctx->is_secure_alias) {
+    if (gpio_nonsecure(ctx)) {
         mm_u32 byte = offset & 3u;
         v &= (byte + size_bytes > 4u) ? 0u : gpio_ns_mask(g, offset - byte) >> (byte * 8u);
     }
@@ -395,7 +400,7 @@ static mm_bool gpio_write_regs(struct stm32_gpio_ctx *ctx, mm_u32 offset, mm_u32
     }
 
     /* Reduce a Non-secure access to a word write that keeps the other bits. */
-    if (!ctx->is_secure_alias) {
+    if (gpio_nonsecure(ctx)) {
         mm_u32 byte = offset & 3u;
         mm_u32 lanes = (size_bytes == 4u) ? 0xFFFFFFFFu : ((1u << (size_bytes * 8u)) - 1u);
         mm_u32 allowed;
