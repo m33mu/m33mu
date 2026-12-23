@@ -77,6 +77,13 @@ static void tamp_warn(struct stm32_tamp_state *s, mm_u32 bit, const char *msg)
     fprintf(stderr, "[%s] warning: %s\n", s->soc->name, msg);
 }
 
+static void tamp_report_refused(const struct stm32_tamp_state *s)
+{
+    if (s->illegal_access != 0) {
+        s->illegal_access();
+    }
+}
+
 /* Bits that can be 1 in storage. */
 static mm_u32 tamp_reg_mask(mm_u32 off)
 {
@@ -272,6 +279,7 @@ static mm_bool tamp_read_impl(const struct stm32_tamp_alias *a, mm_u32 offset, m
         return MM_TRUE;
     }
     if (!peek && tamp_is_nonsecure(a, offset) && !tamp_ns_can_read(s, off)) {
+        tamp_report_refused(s);
         return MM_TRUE;
     }
     v = tamp_read_word(s, off) >> (byte * 8u);
@@ -306,7 +314,11 @@ static mm_bool tamp_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32
         return MM_TRUE;
     }
     ns = tamp_is_nonsecure(a, offset);
-    if (!s->soc->write_enabled() || (ns && !tamp_ns_can_write(s, offset))) {
+    if (!s->soc->write_enabled()) {
+        return MM_TRUE;
+    }
+    if (ns && !tamp_ns_can_write(s, offset)) {
+        tamp_report_refused(s);
         return MM_TRUE;
     }
     tamp_write_word(s, offset, value, ns);

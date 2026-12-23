@@ -669,11 +669,23 @@ static mm_bool sram_register(struct mmio_bus *bus)
     return MM_TRUE;
 }
 
+static void rtc_illegal_access(void)
+{
+    stm32h5_gtzc_illegal_access(STM32H5_GTZC_EVENT_RTC);
+}
+
+static void tamp_illegal_access(void)
+{
+    stm32h5_gtzc_illegal_access(STM32H5_GTZC_EVENT_TAMP);
+}
+
 static void backup_init(const struct backup_part *part, struct mmio_bus *bus, struct mm_nvic *nvic)
 {
     if (g_bkp.part != part) {
         backup_power_on(part);
     }
+    g_bkp.rtc.illegal_access = rtc_illegal_access;
+    g_bkp.tamp.illegal_access = tamp_illegal_access;
     if (!stm32_rtc_init(&g_bkp.rtc, &g_rtc_soc, bus, nvic) ||
         !stm32_tamp_init(&g_bkp.tamp, part->tamp, bus) || !sram_register(bus)) {
         fprintf(stderr, "[BACKUP] error: cannot register RTC, TAMP and backup SRAM\n");

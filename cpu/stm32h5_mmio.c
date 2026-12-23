@@ -538,6 +538,15 @@ static void stm32h5_flash_bind_impl(struct mm_memmap *map, mm_u8 *flash, mm_u32 
                                     const struct mm_flash_persist *persist, mm_u32 flags);
 static void stm32h5_otp_init_impl(const char *target_name);
 
+static void gpdma1_illegal_access(void)
+{
+    stm32h5_gtzc_illegal_access(STM32H5_GTZC_EVENT_GPDMA1);
+}
+
+static void gpdma2_illegal_access(void)
+{
+    stm32h5_gtzc_illegal_access(STM32H5_GTZC_EVENT_GPDMA2);
+}
 
 /* GPDMA identity and channel wiring. Applied from both the reset path and
  * the registration path: registration runs after mm_target_soc_reset(),
@@ -549,12 +558,16 @@ static void gpdma_configure_and_reset(void)
     gpdma1.irq_base = 27; /* GPDMA1 channel IRQs start at 27 */
     gpdma1.irq_map = V->gpdma1_irq_map;
     gpdma1.first_2d_channel = (mm_u8)(V->gpdma_channels - 2u); /* last two channels */
+    gpdma1.illegal_access = gpdma1_illegal_access;
+    gpdma1.access_sec = stm32h5_access_sec;
     stm32_gpdma_reset(&gpdma1);
     gpdma2.instance = 1;
     gpdma2.num_channels = V->gpdma_channels;
     gpdma2.irq_base = 90; /* GPDMA2 channel IRQs start at 90 */
     gpdma2.irq_map = V->gpdma2_irq_map;
     gpdma2.first_2d_channel = gpdma1.first_2d_channel;
+    gpdma2.illegal_access = gpdma2_illegal_access;
+    gpdma2.access_sec = stm32h5_access_sec;
     stm32_gpdma_reset(&gpdma2);
 }
 
@@ -1929,6 +1942,7 @@ static mm_bool rcc_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 *
     if (word == RCC_BDCR) {
         v = stm32h5_backup_bdcr_read(a->base + offset);
     } else {
+        r = (word == RCC_SECCFGR) ? rcc_sec : r;
         v = r->regs[word / 4u] & ~rcc_hidden_bits(a, offset);
     }
     *value_out = (v >> ((offset & 3u) * 8u)) & size_mask(size_bytes);
@@ -2040,8 +2054,10 @@ static mm_bool rcc_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 
         return MM_TRUE;
     }
     if (word == RCC_SECCFGR && stm32h5_access_sec(a->base + offset) == MM_NONSECURE) {
+        stm32h5_gtzc_illegal_access(STM32H5_GTZC_EVENT_RCC);
         return MM_TRUE;
     }
+    r = (word == RCC_SECCFGR) ? rcc_sec : r;
     lanes &= ~rcc_hidden_bits(a, offset);
     r->regs[word / 4u] = (r->regs[word / 4u] & ~lanes) | (value & lanes);
     if (word == RCC_CR) {
@@ -2119,6 +2135,7 @@ static mm_bool pwr_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 
         return MM_TRUE;
     }
     if (word == PWR_SECCFGR && stm32h5_access_sec(addr) == MM_NONSECURE) {
+        stm32h5_gtzc_illegal_access(STM32H5_GTZC_EVENT_PWR);
         return MM_TRUE;
     }
     pwr.regs[word / 4u] = (pwr.regs[word / 4u] & ~lanes) | (value & lanes);

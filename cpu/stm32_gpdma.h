@@ -126,6 +126,9 @@ struct stm32_gpdma_state {
     mm_u8 first_2d_channel; /* channels >= this one load TR3/BR2 from an LLI */
     mm_u32 warned;
     struct stm32_dma_router *router; /* NULL: no request lines */
+    void (*illegal_access)(void); /* optional: a Non-secure access was refused */
+    /* Optional: security of the access to addr. NULL: the CPU state. */
+    enum mm_sec_state (*access_sec)(mm_u32 addr);
 };
 
 #define STM32_DMA_REQ_LINES 256u

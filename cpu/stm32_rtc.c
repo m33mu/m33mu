@@ -1010,6 +1010,14 @@ static mm_u32 rtc_ns_denied(mm_u32 sec, mm_u32 off, mm_bool write)
     }
 }
 
+/* Mixed registers and WPR raise no event (RM0481 p. 2210). */
+static void rtc_report_refused(const struct stm32_rtc_state *s, mm_u32 off, mm_u32 denied)
+{
+    if (denied == 0xFFFFFFFFu && off != RTC_WPR && s->illegal_access != 0) {
+        s->illegal_access();
+    }
+}
+
 /* ---- Registers ---- */
 
 static mm_bool rtc_reads_live(const struct stm32_rtc_state *s)
@@ -1245,6 +1253,7 @@ static void rtc_write_reg(struct stm32_rtc_state *s, mm_u32 off, mm_u32 v, mm_bo
     mm_u32 x = (off == RTC_ALRMBR || off == RTC_ALRMBSSR || off == RTC_ALRBBINR) ? 1u : 0u;
     mm_bool alarm_open = (s->cr & (CR_ALRAE << x)) == 0u;
 
+    rtc_report_refused(s, off, denied);
     if (denied == 0xFFFFFFFFu) {
         return;
     }
@@ -1364,6 +1373,7 @@ static mm_bool rtc_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 *
     }
     if (s->soc->access_sec(al->base + offset) == MM_NONSECURE) {
         denied = rtc_ns_denied(s->seccfgr, off, MM_FALSE);
+        rtc_report_refused(s, off, denied);
     }
     rtc_sync(s);
     if (denied != 0xFFFFFFFFu) {
