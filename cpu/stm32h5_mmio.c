@@ -519,19 +519,14 @@ static struct simple_blk tzsc_ns;
 static struct simple_blk tzic_s;
 static struct simple_blk tzic_ns;
 static struct simple_blk sbs;
-static struct simple_blk sbs_sec;
 static struct simple_blk bsec;
 static struct simple_blk uid;
-static struct simple_blk ucpd1;
-static struct simple_blk ucpd1_sec;
 static struct simple_blk crs;
-static struct simple_blk crs_sec;
 static struct simple_blk dbgmcu;
 static mm_u32 dbgmcu_idcode;
 static struct simple_blk icache;
 static struct simple_blk dcache;
 static struct ucpd_state ucpd1_state;
-static struct ucpd_state ucpd1_state_sec;
 static struct mpcbb_state mpcbb[STM32H5_MPCBB_MAX];
 static struct rng_state rng;
 static struct hash_state hash_accel;
@@ -799,14 +794,9 @@ static void stm32h5_mmio_reset_impl(void)
     memset(&tzic_s, 0, sizeof(tzic_s));
     memset(&tzic_ns, 0, sizeof(tzic_ns));
     memset(&sbs, 0, sizeof(sbs));
-    memset(&sbs_sec, 0, sizeof(sbs_sec));
     memset(&bsec, 0, sizeof(bsec));
-    memset(&ucpd1, 0, sizeof(ucpd1));
-    memset(&ucpd1_sec, 0, sizeof(ucpd1_sec));
     memset(&ucpd1_state, 0, sizeof(ucpd1_state));
-    memset(&ucpd1_state_sec, 0, sizeof(ucpd1_state_sec));
     memset(&crs, 0, sizeof(crs));
-    memset(&crs_sec, 0, sizeof(crs_sec));
     memset(&dbgmcu, 0, sizeof(dbgmcu));
     dbgmcu_idcode = stm32h5_dbgmcu_idcode();
     dbgmcu.regs[DBGMCU_IDCODE_OFFSET / 4u] = dbgmcu_idcode;
@@ -3118,7 +3108,6 @@ static mm_bool stm32h5_register_mmio_impl(struct mmio_bus *bus)
     if (!mmio_bus_register_region(bus, &reg)) return MM_FALSE;
     /* SBS secure alias */
     reg.base = SBS_SEC_BASE;
-    reg.opaque = &sbs_sec;
     if (!mmio_bus_register_region(bus, &reg)) return MM_FALSE;
 
     /* BSEC */
@@ -3138,7 +3127,6 @@ static mm_bool stm32h5_register_mmio_impl(struct mmio_bus *bus)
     if (!mmio_bus_register_region(bus, &reg)) return MM_FALSE;
     /* UCPD1 secure alias */
     reg.base = UCPD1_SEC_BASE;
-    reg.opaque = &ucpd1_state_sec;
     if (!mmio_bus_register_region(bus, &reg)) return MM_FALSE;
 
     /* CRS */
@@ -3150,7 +3138,6 @@ static mm_bool stm32h5_register_mmio_impl(struct mmio_bus *bus)
     if (!mmio_bus_register_region(bus, &reg)) return MM_FALSE;
     /* CRS secure alias */
     reg.base = CRS_SEC_BASE;
-    reg.opaque = &crs_sec;
     if (!mmio_bus_register_region(bus, &reg)) return MM_FALSE;
 
     /* FLASH controller */
