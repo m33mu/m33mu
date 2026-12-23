@@ -878,6 +878,15 @@ enum mm_exec_status mm_execute_decoded(struct mm_execute_ctx *ctx)
     } \
     return MM_EXEC_CONTINUE; \
 } while (0)
+/* Takes the SecureFault that a refused state change left pending. */
+#define EXEC_RAISE_SECUREFAULT() do { \
+    if (scs.securefault_pending) { \
+        if (!raise_mem_fault(&cpu, &map, &scs, f.pc_fetch, cpu.xpsr, scs.sau_sfar, MM_FALSE)) { \
+            done = MM_TRUE; \
+        } \
+        return MM_EXEC_CONTINUE; \
+    } \
+} while (0)
 #define EXEC_CHECK_UNALIGN(addr_expr, size_expr) do { \
     mm_u32 _mm_addr = (addr_expr); \
     mm_u32 _mm_size = (size_expr); \
@@ -2226,13 +2235,16 @@ enum mm_exec_status mm_execute_decoded(struct mm_execute_ctx *ctx)
                                        } break;
                         case MM_OP_SG:
                                        mm_tz_exec_sg(&cpu, &scs, f.pc_fetch);
+                                       EXEC_RAISE_SECUREFAULT();
                                        break;
                         case MM_OP_BXNS:
                                        mm_tz_exec_bxns(&cpu, &scs, cpu.r[d.rm]);
+                                       EXEC_RAISE_SECUREFAULT();
                                        break;
                         case MM_OP_BLXNS:
                                        /* Return address is the next instruction (fetch already advanced PC state). */
                                        mm_tz_exec_blxns(&cpu, &scs, cpu.r[d.rm], (f.pc_fetch + d.len));
+                                       EXEC_RAISE_SECUREFAULT();
                                        break;
                         case MM_OP_BL:
                                        {
