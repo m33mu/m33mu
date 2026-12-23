@@ -614,6 +614,7 @@ static mm_bool stm32h5_gpio_bank_clock(void *opaque, int bank);
 static mm_u32 stm32h5_gpio_bank_read_seccfgr(void *opaque, int bank);
 static void exti_gpio_update(int bank, mm_u32 old_level, mm_u32 new_level);
 static mm_bool stm32h5_gpio_clock_enabled_cb(int bank);
+static mm_bool stm32h5_gpio_nonsecure_cb(void);
 static void exti_gpio_update_cb(int bank, mm_u32 old_level, mm_u32 new_level);
 
 static void ucpd_update_attach(struct ucpd_state *u)
@@ -842,11 +843,13 @@ static void stm32h5_mmio_reset_impl(void)
         gpio_ctx_data[i * 2].bank_index = (int)i;
         gpio_ctx_data[i * 2].clock_enabled = stm32h5_gpio_clock_enabled_cb;
         gpio_ctx_data[i * 2].exti_update = exti_gpio_update_cb;
+        gpio_ctx_data[i * 2].nonsecure_access = stm32h5_gpio_nonsecure_cb;
         gpio_ctx_data[i * 2 + 1].gpio = &gpio[i];
         gpio_ctx_data[i * 2 + 1].is_secure_alias = MM_TRUE;
         gpio_ctx_data[i * 2 + 1].bank_index = (int)i;
         gpio_ctx_data[i * 2 + 1].clock_enabled = stm32h5_gpio_clock_enabled_cb;
         gpio_ctx_data[i * 2 + 1].exti_update = exti_gpio_update_cb;
+        gpio_ctx_data[i * 2 + 1].nonsecure_access = stm32h5_gpio_nonsecure_cb;
     }
     if (V->usb_reset != 0) {
         V->usb_reset();
@@ -987,6 +990,12 @@ static mm_bool gpio_clock_enabled(const struct rcc_state *rcc, int index)
     }
     bit = (index == 10) ? 26u : (mm_u32)index;
     return ((ahb2enr >> bit) & 1u) != 0u;
+}
+
+/* SECCFGR is out of reach too when TrustZone is disabled. */
+static mm_bool stm32h5_gpio_nonsecure_cb(void)
+{
+    return !stm32h5_trustzone_enabled() || stm32h5_nonsecure_access();
 }
 
 static mm_bool stm32h5_gpio_clock_enabled_cb(int bank)
