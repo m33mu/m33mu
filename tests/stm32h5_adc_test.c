@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "m33mu/cpu_db.h"
+#include "m33mu/memmap.h"
 #include "m33mu/mmio.h"
 #include "m33mu/nvic.h"
 #include "m33mu/signal.h"
@@ -97,7 +98,7 @@ static const char *g_tmp_path = "/tmp/stm32h5_adc_test_fixture.sigc";
 
 static struct mm_target_cfg g_cfg;
 static struct mmio_region g_regions[512];
-static struct mmio_bus g_bus;
+static struct mm_memmap g_map;
 static struct mm_nvic g_nvic;
 
 /* Brings the part up the way mm_execution_state does: timer reset, then timer init. */
@@ -105,14 +106,14 @@ static int setup(const struct part *p)
 {
     if (!mm_cpu_lookup(p->name, &g_cfg)) return 1;
     mmio_set_active_sec(MM_SECURE);
-    mmio_bus_init(&g_bus, g_regions, sizeof(g_regions) / sizeof(g_regions[0]));
-    mmio_bus_enable_step_hooks(&g_bus);
+    mm_memmap_init(&g_map, g_regions, sizeof(g_regions) / sizeof(g_regions[0]));
+    mmio_bus_enable_step_hooks(&g_map.mmio);
     p->mmio_reset();
-    if (!p->register_mmio(&g_bus)) return 1;
+    if (!p->register_mmio(&g_map.mmio)) return 1;
     mm_nvic_init(&g_nvic);
     mm_nvic_set_lines(&g_nvic, g_cfg.irq_lines);
     mm_timer_reset(&g_cfg);
-    mm_timer_init(&g_cfg, &g_bus, &g_nvic);
+    mm_timer_init(&g_cfg, &g_map.mmio, &g_nvic);
     return 0;
 }
 
@@ -128,20 +129,20 @@ static mm_u64 next(void)
 
 static void wr(mm_u32 addr, mm_u32 v)
 {
-    (void)mmio_bus_write(&g_bus, addr, 4, v);
+    (void)mm_memmap_write(&g_map, mmio_active_sec(), addr, 4, v);
 }
 
 static mm_u32 rd(mm_u32 addr)
 {
     mm_u32 v = 0xDEADBEEFu;
-    if (!mmio_bus_read(&g_bus, addr, 4, &v)) return 0xDEADBEEFu;
+    if (!mm_memmap_read(&g_map, mmio_active_sec(), addr, 4, &v)) return 0xDEADBEEFu;
     return v;
 }
 
 static mm_bool mapped(mm_u32 addr)
 {
     mm_u32 v;
-    return mmio_bus_read(&g_bus, addr, 4, &v);
+    return mmio_bus_read(&g_map.mmio, addr, 4, &v);
 }
 
 static void ll_cr(mm_u32 adc, mm_u32 bit)
@@ -345,7 +346,7 @@ static int test_tzsc(const struct part *p)
     mmio_set_active_sec(MM_NONSECURE);
     if (rd(ADC1 + SMPR1) != 0u || rd(ADC2 + CR) != 0u) goto out;
     wr(ADC1 + SMPR1, 0x6u);
-    if (mmio_bus_peek(&g_bus, ADC1 + SMPR1, 4, buf) != MMIO_PEEK_OK || buf[0] != 0x5u) goto out;
+    if (mmio_bus_peek(&g_map.mmio, ADC1 + SMPR1, 4, buf) != MMIO_PEEK_OK || buf[0] != 0x5u) goto out;
     mmio_set_active_sec(MM_SECURE);
     if (rd(ADC1 + SMPR1) != 0x5u) goto out;
     wr(TZSC_SECCFGR3, ADC3SEC);
@@ -514,12 +515,12 @@ static int test_part_switch(void)
     int rc = 1;
     if (!mm_cpu_lookup("stm32h5f4", &f4) || f4.adc_init != stm32h5_adc_init_with_adc3) return 1;
     mmio_set_active_sec(MM_SECURE);
-    mmio_bus_init(&g_bus, g_regions, sizeof(g_regions) / sizeof(g_regions[0]));
+    mm_memmap_init(&g_map, g_regions, sizeof(g_regions) / sizeof(g_regions[0]));
     mm_stm32h5f4_mmio_reset();
-    if (!mm_stm32h5f4_register_mmio(&g_bus)) return 1;
+    if (!mm_stm32h5f4_register_mmio(&g_map.mmio)) return 1;
     mm_nvic_init(&g_nvic);
     mm_timer_reset(&f4);
-    mm_timer_init(&f4, &g_bus, &g_nvic);
+    mm_timer_init(&f4, &g_map.mmio, &g_nvic);
     wr(RCC_AHB2ENR, rd(RCC_AHB2ENR) | ADC3EN);
     wr(ADC3 + CR, rd(ADC3 + CR) & ~(DEEPPWD | RS));
     ll_cr(ADC3, ADVREGEN);

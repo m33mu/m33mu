@@ -184,11 +184,6 @@ mm_u32 *mm_stm32h5f4_rcc_secure_regs(void)
     return stm32h5_rcc_secure_regs();
 }
 
-mm_u32 *mm_stm32h5f4_tzsc_regs(void)
-{
-    return stm32h5_tzsc_regs();
-}
-
 mm_bool mm_stm32h5f4_tz_attr_for_addr(mm_u32 addr,
                                       enum mm_sau_attr *attr_out,
                                       mm_u32 *region_out)

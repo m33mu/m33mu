@@ -70,8 +70,7 @@ void stm32h5_usart_init(const struct stm32h5_usart_variant *variant,
                         struct mmio_bus *bus,
                         struct mm_nvic *nvic,
                         mm_u32 *rcc_regs,
-                        mm_u32 *rcc_regs_s,
-                        mm_u32 *tzsc_regs)
+                        mm_u32 *rcc_regs_s)
 {
     size_t i;
 
@@ -83,7 +82,6 @@ void stm32h5_usart_init(const struct stm32h5_usart_variant *variant,
     for (i = 0; i < g_usart.usart_count; ++i) {
         const struct stm32h5_usart_desc *d = &variant->desc[i];
         struct stm32_usart_inst *u;
-        mm_u32 sec_off = (d->sec_reg == STM32H5_USART_SECCFGR2) ? 0x14u : 0x10u;
 
         stm32_usart_register_instance(&g_usart, bus, i, d->base, d->irq, d->label,
                                       MM_TRUE, MM_TRUE, stm32_usart_uart_rx_trace_enabled());
@@ -93,8 +91,6 @@ void stm32h5_usart_init(const struct stm32h5_usart_variant *variant,
         /* USART3 is the console the firmware tests drive; the shared model
          * watches it for the trace macro. */
         u->watch_macro = (i == 2u) ? MM_TRUE : MM_FALSE;
-        u->sec_reg = (tzsc_regs != 0) ? (tzsc_regs + (sec_off / 4u)) : 0;
-        u->sec_bitmask = d->sec_bitmask;
         u->clock_on = clock_from_table;
     }
 }

@@ -27,19 +27,19 @@
 /* RCC offsets: APB1LENR 0x9c, APB1HENR 0xa0, APB2ENR 0xa4, APB3ENR 0xa8.
  * Clock and TZSC bit numbers are from RM0481 and the STM32H563 SVD. */
 static const struct stm32h5_usart_desc g_desc[] = {
-    { 0x40013800u,  58, "USART1",  0xa4u, 14u, STM32H5_USART_SECCFGR2, 1u << 11 },
-    { 0x40004400u,  59, "USART2",  0x9cu, 17u, STM32H5_USART_SECCFGR1, 1u << 13 },
-    { 0x40004800u,  60, "USART3",  0x9cu, 18u, STM32H5_USART_SECCFGR1, 1u << 14 },
-    { 0x40004C00u,  61, "UART4",   0x9cu, 19u, STM32H5_USART_SECCFGR1, 1u << 15 },
-    { 0x40005000u,  62, "UART5",   0x9cu, 20u, STM32H5_USART_SECCFGR1, 1u << 16 },
-    { 0x40006400u,  85, "USART6",  0x9cu, 25u, STM32H5_USART_SECCFGR1, 1u << 21 },
-    { 0x40007800u,  98, "UART7",   0x9cu, 30u, STM32H5_USART_SECCFGR1, 1u << 26 },
-    { 0x40007C00u,  99, "UART8",   0x9cu, 31u, STM32H5_USART_SECCFGR1, 1u << 27 },
-    { 0x40008000u, 100, "UART9",   0xa0u,  0u, STM32H5_USART_SECCFGR1, 1u << 28 },
-    { 0x40006800u,  86, "USART10", 0x9cu, 26u, STM32H5_USART_SECCFGR1, 1u << 22 },
-    { 0x40006C00u,  87, "USART11", 0x9cu, 27u, STM32H5_USART_SECCFGR1, 1u << 23 },
-    { 0x40008400u, 101, "UART12",  0xa0u,  1u, STM32H5_USART_SECCFGR1, 1u << 29 },
-    { 0x44002400u,  63, "LPUART1", 0xa8u,  6u, STM32H5_USART_SECCFGR2, 1u << 25 }
+    { 0x40013800u,  58, "USART1",  0xa4u, 14u },
+    { 0x40004400u,  59, "USART2",  0x9cu, 17u },
+    { 0x40004800u,  60, "USART3",  0x9cu, 18u },
+    { 0x40004C00u,  61, "UART4",   0x9cu, 19u },
+    { 0x40005000u,  62, "UART5",   0x9cu, 20u },
+    { 0x40006400u,  85, "USART6",  0x9cu, 25u },
+    { 0x40007800u,  98, "UART7",   0x9cu, 30u },
+    { 0x40007C00u,  99, "UART8",   0x9cu, 31u },
+    { 0x40008000u, 100, "UART9",   0xa0u,  0u },
+    { 0x40006800u,  86, "USART10", 0x9cu, 26u },
+    { 0x40006C00u,  87, "USART11", 0x9cu, 27u },
+    { 0x40008400u, 101, "UART12",  0xa0u,  1u },
+    { 0x44002400u,  63, "LPUART1", 0xa8u,  6u }
 };
 
 static const struct stm32h5_usart_variant g_variant = {
@@ -63,6 +63,5 @@ void mm_stm32h563_usart_init(struct mmio_bus *bus, struct mm_nvic *nvic)
     mm_stm32h563_usb_set_nvic(nvic);
     stm32h5_usart_init(&g_variant, bus, nvic,
                        mm_stm32h563_rcc_regs(),
-                       mm_stm32h563_rcc_secure_regs(),
-                       mm_stm32h563_tzsc_regs());
+                       mm_stm32h563_rcc_secure_regs());
 }

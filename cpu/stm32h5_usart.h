@@ -29,16 +29,11 @@
 /* USART/UART/LPUART block shared by the STM32H5 parts. The peripheral
  * itself is the generic stm32_usart.c model; what differs between parts
  * is only which instances exist and, per instance, which RCC bit gates
- * its clock and which GTZC TZSC bit filters it. That is expressed as a
+ * its clock. That is expressed as a
  * plain table so a part is described by data alone. */
 
 /* rcc_off value meaning "this instance has no modelled clock gate". */
 #define STM32H5_USART_CLOCK_ALWAYS 0xFFFFFFFFu
-
-/* sec_reg selects which TZSC secure-configuration register holds this
- * instance's bit, as an offset in words from the TZSC base. */
-#define STM32H5_USART_SECCFGR1 1u
-#define STM32H5_USART_SECCFGR2 2u
 
 struct stm32h5_usart_desc {
     mm_u32 base;
@@ -46,8 +41,6 @@ struct stm32h5_usart_desc {
     const char *label;
     mm_u32 rcc_off;     /* RCC enable register byte offset, or _CLOCK_ALWAYS */
     mm_u32 rcc_bit;
-    mm_u8 sec_reg;      /* STM32H5_USART_SECCFGR1 or _SECCFGR2 */
-    mm_u32 sec_bitmask; /* 0 when the instance is not TZ-filtered */
 };
 
 struct stm32h5_usart_variant {
@@ -63,8 +56,7 @@ void stm32h5_usart_init(const struct stm32h5_usart_variant *variant,
                         struct mmio_bus *bus,
                         struct mm_nvic *nvic,
                         mm_u32 *rcc_regs,
-                        mm_u32 *rcc_regs_s,
-                        mm_u32 *tzsc_regs);
+                        mm_u32 *rcc_regs_s);
 void stm32h5_usart_reset(void);
 void stm32h5_usart_poll(void);
 
