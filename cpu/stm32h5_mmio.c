@@ -89,6 +89,24 @@ extern void mm_system_request_reset(void);
 #define SBS_BASE     0x44000400u
 #define SBS_SEC_BASE 0x54000400u
 #define SBS_SIZE     0x400u
+#define SBS_RSSCMDR    0x034u
+#define SBS_EPOCHSELCR 0x0A0u
+#define SBS_SECCFGR    0x0C0u
+#define SBS_PMCR       0x100u
+#define SBS_FPUIMR     0x104u
+#define SBS_MESR       0x108u
+#define SBS_CCCSR      0x110u
+#define SBS_CCVALR     0x114u
+#define SBS_CCSWCR     0x118u
+#define SBS_CFGR2      0x120u
+#define SBS_CSLCKR     0x148u
+#define SBS_ECCNMIR    0x14Cu
+#define SBS_SECCFGR_SBSSEC    (1u << 0)
+#define SBS_SECCFGR_CLASSBSEC (1u << 1)
+#define SBS_SECCFGR_FPUSEC    (1u << 3)
+#define SBS_PMCR_ETH_BITS     0x0FE00000u
+#define SBS_PMCR_PB_FMP_SHIFT 10u           /* PB6..PB9 at bits 16..19 */
+#define GPIOB_FMP_PINS        0x03C0u
 /* BSEC base (system domain) */
 #define BSEC_BASE    0x46009000u
 #define BSEC_SIZE    0x400u
@@ -268,6 +286,7 @@ extern void mm_system_request_reset(void);
 #define HASH_SR_NBWE_SHIFT 16u
 
 #define TZSC_SECCFGR3_OFFSET 0x18u
+#define TZSC_ETHSEC_BIT 11u
 
 /* EXTI offsets (subset) */
 #define EXTI_RTSR1  0x000u
@@ -275,11 +294,18 @@ extern void mm_system_request_reset(void);
 #define EXTI_SWIER1 0x008u
 #define EXTI_RPR1   0x00Cu
 #define EXTI_FPR1   0x010u
+#define EXTI_SECCFGR1 0x014u
+#define EXTI_PRIVCFGR1 0x018u
+#define EXTI_BANK_STRIDE 0x020u
 #define EXTI_EXTICR1 0x060u
 #define EXTI_EXTICR2 0x064u
 #define EXTI_EXTICR3 0x068u
 #define EXTI_EXTICR4 0x06Cu
+#define EXTI_LOCKR  0x070u
+#define EXTI_LOCKR_LOCK (1u << 0)
 #define EXTI_IMR1   0x080u
+#define EXTI_MASK_BANK_STRIDE 0x010u
+#define EXTI_MASK_END 0x0B0u
 #define EXTI_EMR1   0x084u
 
 /* WWDG offsets */
@@ -2200,6 +2226,80 @@ static mm_bool simple_blk_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, 
     return MM_TRUE;
 }
 
+static mm_bool sbs_reg_secure(mm_u32 offset)
+{
+    mm_u32 enabled = sbs.regs[SBS_SECCFGR / 4u];
+
+    switch (offset & ~3u) {
+    case SBS_RSSCMDR:
+    case SBS_EPOCHSELCR:
+    case SBS_SECCFGR:
+    case SBS_CSLCKR:
+    case SBS_ECCNMIR:
+        return MM_TRUE;
+    case SBS_MESR:
+    case SBS_CCCSR:
+    case SBS_CCVALR:
+    case SBS_CCSWCR:
+        return (enabled & SBS_SECCFGR_SBSSEC) != 0u;
+    case SBS_CFGR2:
+        return (enabled & SBS_SECCFGR_CLASSBSEC) != 0u;
+    case SBS_FPUIMR:
+        return (enabled & SBS_SECCFGR_FPUSEC) != 0u;
+    default:
+        return MM_FALSE;
+    }
+}
+
+static mm_bool sbs_refused(mm_u32 offset, mm_u32 size_bytes)
+{
+    mm_u32 word = offset & ~3u;
+
+    if (!stm32h5_trustzone_enabled()) {
+        return word == SBS_RSSCMDR || word == SBS_SECCFGR || word == SBS_CSLCKR;
+    }
+    return (sbs_reg_secure(offset) || sbs_reg_secure(offset + size_bytes - 1u)) &&
+           stm32h5_gtzc_refuses(STM32H5_GTZC_EVENT_SBS);
+}
+
+/* Bits of the bytes at offset that the access in progress cannot reach. */
+static mm_u32 sbs_hidden_bits(mm_u32 offset, mm_u32 size_bytes)
+{
+    mm_u32 hidden;
+
+    if (offset + size_bytes <= SBS_PMCR || offset >= SBS_PMCR + 4u || !stm32h5_nonsecure_access()) {
+        return 0u;
+    }
+    if (offset < SBS_PMCR || (offset & 3u) + size_bytes > 4u) {
+        return 0xFFFFFFFFu;
+    }
+    hidden = (gpio[1].regs[STM32_GPIO_SECCFGR_OFFSET / 4u] & GPIOB_FMP_PINS) << SBS_PMCR_PB_FMP_SHIFT;
+    if (((stm32h5_tzsc_regs()[TZSC_SECCFGR3_OFFSET / 4u] >> TZSC_ETHSEC_BIT) & 1u) != 0u) {
+        hidden |= SBS_PMCR_ETH_BITS;
+    }
+    return hidden >> (8u * (offset & 3u));
+}
+
+static mm_bool sbs_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 *value_out)
+{
+    mm_u32 v = 0u;
+
+    if (value_out == 0 || !simple_blk_read(opaque, offset, size_bytes, &v)) return MM_FALSE;
+    *value_out = sbs_refused(offset, size_bytes) ? 0u : v & ~sbs_hidden_bits(offset, size_bytes);
+    return MM_TRUE;
+}
+
+static mm_bool sbs_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 value)
+{
+    mm_u32 hidden;
+    mm_u32 old = 0u;
+
+    if (!simple_blk_read(opaque, offset, size_bytes, &old)) return MM_FALSE;
+    if (sbs_refused(offset, size_bytes)) return MM_TRUE;
+    hidden = sbs_hidden_bits(offset, size_bytes);
+    return simple_blk_write(opaque, offset, size_bytes, (value & ~hidden) | (old & hidden));
+}
+
 static mm_bool dbgmcu_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 value)
 {
     struct simple_blk *b = (struct simple_blk *)opaque;
@@ -2557,6 +2657,43 @@ static void exti_gpio_update(int bank, mm_u32 old_level, mm_u32 new_level)
     }
 }
 
+/* The register's place in its bank of 32 lines, or its offset past the banks. */
+static mm_u32 exti_reg(mm_u32 offset)
+{
+    return (offset < EXTI_EXTICR1 ? offset % EXTI_BANK_STRIDE : offset) & ~3u;
+}
+
+/* Bits of the word at offset that belong to event inputs set Secure. */
+static mm_u32 exti_secure_bits(const struct exti_state *e, mm_u32 offset)
+{
+    mm_u32 bits = 0u;
+    mm_u32 bank;
+    mm_u32 i;
+
+    if (offset < EXTI_EXTICR1) {
+        bank = offset / EXTI_BANK_STRIDE;
+    } else if (offset >= EXTI_IMR1 && offset < EXTI_MASK_END) {
+        bank = (offset - EXTI_IMR1) / EXTI_MASK_BANK_STRIDE;
+    } else if (offset < EXTI_LOCKR) {
+        mm_u32 lines = e->regs[EXTI_SECCFGR1 / 4u] >> ((offset - EXTI_EXTICR1) & ~3u);
+        for (i = 0u; i < 4u; ++i) {
+            bits |= ((lines >> i) & 1u) * (0xFFu << (8u * i));
+        }
+        return bits;
+    } else {
+        return 0u;
+    }
+    return e->regs[(bank * EXTI_BANK_STRIDE + EXTI_SECCFGR1) / 4u];
+}
+
+/* Bits of the bytes at offset that the access in progress cannot reach. */
+static mm_u32 exti_hidden_bits(const struct exti_state *e, mm_u32 offset, mm_u32 size_bytes)
+{
+    if (!stm32h5_nonsecure_access()) return 0u;
+    if ((offset & 3u) + size_bytes > 4u) return 0xFFFFFFFFu;
+    return exti_secure_bits(e, offset) >> (8u * (offset & 3u));
+}
+
 static mm_bool exti_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 *value_out)
 {
     struct exti_state *e = (struct exti_state *)opaque;
@@ -2566,16 +2703,41 @@ static mm_bool exti_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 
         *value_out = 0;
         return MM_TRUE;
     }
+    if (exti_reg(offset) == EXTI_LOCKR && stm32h5_gtzc_refuses(STM32H5_GTZC_EVENT_EXTI)) {
+        *value_out = 0;
+        return MM_TRUE;
+    }
     memcpy(value_out, (mm_u8 *)e->regs + offset, size_bytes);
+    if (exti_reg(offset) != EXTI_SECCFGR1 && exti_reg(offset) != EXTI_PRIVCFGR1) {
+        *value_out &= ~exti_hidden_bits(e, offset, size_bytes);
+    }
     return MM_TRUE;
 }
 
 static mm_bool exti_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 value)
 {
     struct exti_state *e = (struct exti_state *)opaque;
+    mm_bool debug = mm_memmap_access_mode() == MM_ACCESS_MODE_DEBUG;
+    mm_u32 reg = exti_reg(offset);
+    mm_u32 hidden;
+    mm_u32 old = 0u;
     int line;
     if (size_bytes == 0 || size_bytes > 4) return MM_FALSE;
     if ((offset + size_bytes) > EXTI_SIZE) return MM_FALSE;
+    if ((reg == EXTI_SECCFGR1 || reg == EXTI_LOCKR) &&
+        stm32h5_gtzc_refuses(STM32H5_GTZC_EVENT_EXTI)) {
+        return MM_TRUE;
+    }
+    if ((reg == EXTI_SECCFGR1 || reg == EXTI_PRIVCFGR1) && !debug &&
+        (e->regs[EXTI_LOCKR / 4u] & EXTI_LOCKR_LOCK) != 0u) {
+        return MM_TRUE;
+    }
+    if (offset == EXTI_LOCKR && !debug) {
+        e->regs[offset / 4u] |= value & EXTI_LOCKR_LOCK;
+        return MM_TRUE;
+    }
+    hidden = exti_hidden_bits(e, offset, size_bytes);
+    value &= ~hidden;
     if (offset == EXTI_SWIER1) {
         mm_u32 v = value & 0xFFFFu;
         for (line = 0; line < 16; ++line) {
@@ -2593,6 +2755,8 @@ static mm_bool exti_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32
         e->regs[offset / 4u] &= ~value;
         return MM_TRUE;
     }
+    memcpy(&old, (mm_u8 *)e->regs + offset, size_bytes);
+    value |= old & hidden;
     memcpy((mm_u8 *)e->regs + offset, &value, size_bytes);
     return MM_TRUE;
 }
@@ -3004,8 +3168,8 @@ static mm_bool stm32h5_register_mmio_impl(struct mmio_bus *bus)
     reg.base = SBS_BASE;
     reg.size = SBS_SIZE;
     reg.opaque = &sbs;
-    reg.read = simple_blk_read;
-    reg.write = simple_blk_write;
+    reg.read = sbs_read;
+    reg.write = sbs_write;
     if (!mmio_bus_register_region(bus, &reg)) return MM_FALSE;
     /* SBS secure alias */
     reg.base = SBS_SEC_BASE;
