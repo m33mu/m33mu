@@ -172,5 +172,7 @@ struct mm_target_cfg {
  * off (i.MX RT700): images linked at the non-secure aliases still run Secure,
  * so neither --no-tz nor the non-secure-stack heuristic demotes the core. */
 #define MM_TARGET_FLAG_SECURE_BOOT (1u << 5)
+/* The MPCBB is checked by the memmap bus filter, not by the interceptor. */
+#define MM_TARGET_FLAG_BUS_FILTER (1u << 6)
 
 #endif /* M33MU_TARGET_H */

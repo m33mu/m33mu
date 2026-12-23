@@ -936,6 +936,12 @@ enum mm_sec_state stm32h5_access_sec(mm_u32 addr)
     return mm_memmap_bus_sec(addr);
 }
 
+/* RM0481 table 8 and p. 131-132. */
+mm_bool stm32h5_idau_nsc(mm_u32 addr)
+{
+    return (addr >> 26) == 0x3u || (addr >> 28) == 0x3u || (addr >> 28) == 0x5u;
+}
+
 mm_bool stm32h5_trustzone_enabled(void)
 {
     const struct mm_target_cfg *cfg = mm_target_current_cfg();

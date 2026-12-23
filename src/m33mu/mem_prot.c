@@ -134,7 +134,8 @@ static mm_bool mpcbb_attr_for_addr(const struct mm_prot_ctx *ctx,
     }
     cfg = ctx->cfg;
     if (cfg == 0 || cfg->mpcbb_block_secure == 0 || cfg->ram_regions == 0 ||
-        cfg->ram_region_count == 0u || cfg->mpcbb_block_size == 0u) {
+        cfg->ram_region_count == 0u || cfg->mpcbb_block_size == 0u ||
+        (cfg->flags & MM_TARGET_FLAG_BUS_FILTER) != 0u) {
         return MM_FALSE;
     }
     for (i = 0; i < cfg->ram_region_count; ++i) {

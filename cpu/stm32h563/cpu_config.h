@@ -77,10 +77,10 @@ static const struct mm_ram_region STM32H563_RAM_REGIONS[] = {
 #define STM32H563_ADC_TICK               stm32h5_adc_tick
 #define STM32H563_ADC_CYCLES_UNTIL_EVENT stm32h5_adc_cycles_until_event
 #define STM32H563_BACKUP      (&stm32h5_backup_h563)
-#define STM32H563_IDAU_NSC    0
+#define STM32H563_IDAU_NSC    stm32h5_idau_nsc
 #define STM32H563_TZ_ATTR     mm_stm32h563_tz_attr_for_addr
 
-#define STM32H563_FLAGS (MM_TARGET_FLAG_NVM_WRITEONCE | MM_TARGET_FLAG_FPU)
+#define STM32H563_FLAGS (MM_TARGET_FLAG_NVM_WRITEONCE | MM_TARGET_FLAG_FPU | MM_TARGET_FLAG_BUS_FILTER)
 
 /* DS14258 Rev 6, table 51: a 128-bit program takes 31 us (100 us max), an
  * 8 KB sector erase 2 ms (10 ms max). Bank erase (0.256 s / 1.3 s) and mass
