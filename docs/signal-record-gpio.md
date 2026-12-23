@@ -48,8 +48,11 @@ t_ns,pin,level
 - `level` is `0`, `1` or `Z`:
   - Output mode, push-pull: the ODR bit.
   - Output mode, open-drain: `0` when ODR is 0, `Z` when ODR is 1.
-  - Input, analog or AF mode: `Z`. The firmware is not driving the pad
-    through ODR. AF outputs (timer PWM, USART TX) are not modelled at the pad.
+  - AF mode, pin driven by an enabled TIM2..TIM5 output channel: the output
+    level (`Z` for an open-drain high). Edges made by the counter carry their
+    exact cycle.
+  - Input, analog or any other AF: `Z`. Other AF outputs (USART TX) are not
+    modelled at the pad.
 - A pin that is injected and in input mode reports `Z`: the recording shows
   only what the firmware drives.
 - After a SoC reset the pins return to analog mode, which shows up as `Z`
@@ -97,8 +100,7 @@ it in full.
 
 ## Not covered
 
-- AF and analog outputs (PWM duty, DAC). PWM could later be recorded from the
-  timer model.
+- Analog outputs (DAC) and AF outputs other than TIM2..TIM5.
 - `--record` and reverse stepping: the CSV is append-only. Stepping backwards
   under `--gdb` does not remove rows.
 - Writing `.sigc` traces. CSV first; a `.sigc` writer can follow once B2 adds
@@ -115,6 +117,9 @@ it in full.
   wrap after the marker and drives PB1 open-drain. CI records both, and
   `scripts/check_signal_record.py` checks the level sequences and that the
   PB0 changes are one SysTick period apart, within one microsecond.
+- `tests/firmware/test-stm32{h5f4,h563,h533}-signal-pwm-preload`: PWM on PA5
+  while duty, period and prescaler change in mid-period. The script checks
+  each pulse width.
 
 ## Decisions
 

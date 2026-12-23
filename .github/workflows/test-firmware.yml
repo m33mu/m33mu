@@ -314,6 +314,16 @@ jobs:
           python3 scripts/check_signal_record.py /tmp/m33mu-signal-record.csv \
             --levels PB0=Z,0,1,0,1,0,1,0,1,0 --levels PB1=Z,0,Z \
             --period PB0:8:100000:1000
+          # TIM2 PWM on PA5: new duty, period and prescaler start with the next period.
+          for t in stm32h5f4 stm32h563 stm32h533; do
+            build/m33mu --cpu $t --signal-sync=signal_trigger_marker \
+              --signal-record=/tmp/m33mu-pwm-preload.csv --signal-watch:target=PA5 \
+              --expect-bkpt 0x7f --timeout 60 --quit-on-faults \
+              $FW/test-$t-signal-pwm-preload/app.elf
+            python3 scripts/check_signal_record.py /tmp/m33mu-pwm-preload.csv \
+              --levels PA5=Z,1,0,1,0,1,0,1,0,1 \
+              --widths PA5:25000,75000,75000,25000,12500,37500,25000,75000:500
+          done
           # The shared encoder must reproduce the committed fixtures byte for byte.
           REGEN=$(mktemp -d)
           python3 $COMMON/gen_fixtures.py "$REGEN" > /dev/null
