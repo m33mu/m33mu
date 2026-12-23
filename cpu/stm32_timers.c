@@ -42,6 +42,7 @@
 #define CR1_URS  (1u << 2)
 #define CR1_OPM  (1u << 3)
 #define CR1_DIR  (1u << 4)
+#define CR1_ARPE (1u << 7)
 
 #define DIER_UIE (1u << 0)
 #define DIER_TIE (1u << 6)
@@ -95,14 +96,57 @@ static mm_bool tim_access_allowed(struct stm32_timer_inst *t)
     return MM_TRUE;
 }
 
-static void tim_raise_update(struct stm32_timer_inst *t)
+static void tim_flag(struct stm32_timer_inst *t, mm_u32 sr_bits, mm_u32 dier_bit);
+static mm_u32 tim_ccs(const struct stm32_timer_inst *t, int c);
+
+static mm_u64 tim_period(const struct stm32_timer_inst *t)
+{
+    return (mm_u64)(t->arr & t->arr_mask) + 1u;
+}
+
+static mm_bool tim_ccr_buffered(const struct stm32_timer_inst *t, int c)
+{
+    return tim_ccs(t, c) == CCS_OUTPUT &&
+           ((t->ccmr[(c - 1) / 2] >> (8 * ((c - 1) % 2) + 3)) & 1u) != 0u;
+}
+
+/* Without ARPE or OCxPE the preload register is transparent. */
+static void tim_load_unbuffered(struct stm32_timer_inst *t)
+{
+    int c;
+    if ((t->cr1 & CR1_ARPE) == 0u) {
+        t->arr = t->arr_pre;
+    }
+    for (c = 1; c <= 4; ++c) {
+        if (!tim_ccr_buffered(t, c)) {
+            t->ccr[c - 1] = t->ccr_pre[c - 1];
+        }
+    }
+}
+
+static void tim_load_preloads(struct stm32_timer_inst *t)
+{
+    t->psc = t->psc_pre;
+    t->arr = t->arr_pre;
+    memcpy(t->ccr, t->ccr_pre, sizeof(t->ccr));
+}
+
+static mm_bool tim_preload_pending(const struct stm32_timer_inst *t)
+{
+    return (t->cr1 & CR1_UDIS) == 0u &&
+           (t->psc != t->psc_pre || t->arr != t->arr_pre ||
+            memcmp(t->ccr, t->ccr_pre, sizeof(t->ccr)) != 0);
+}
+
+/* With URS set only an overflow or underflow raises UIF. */
+static void tim_update_event(struct stm32_timer_inst *t, mm_bool overflow)
 {
     if ((t->cr1 & CR1_UDIS) != 0u) {
         return;
     }
-    t->sr |= SR_UIF;
-    if (t->owner != 0 && t->owner->nvic != 0 && (t->dier & DIER_UIE) != 0u) {
-        mm_nvic_set_pending(t->owner->nvic, (mm_u32)t->irq, MM_TRUE);
+    tim_load_preloads(t);
+    if (overflow || (t->cr1 & CR1_URS) == 0u) {
+        tim_flag(t, SR_UIF, DIER_UIE);
     }
     if ((t->cr1 & CR1_OPM) != 0u) {
         t->cr1 &= ~CR1_CEN;
@@ -141,7 +185,7 @@ static void tim_apply_tick_up(struct stm32_timer_inst *t, mm_u64 ticks)
     }
     t->cnt = (mm_u32)(cnt & t->arr_mask);
     if (wraps != 0u) {
-        tim_raise_update(t);
+        tim_update_event(t, MM_TRUE);
     }
 }
 
@@ -171,18 +215,15 @@ static void tim_apply_tick_down(struct stm32_timer_inst *t, mm_u64 ticks)
             wraps += remaining / period;
             remaining = remaining % period;
         }
+        /* The new ARR is loaded before the counter restarts from it. */
+        tim_update_event(t, MM_TRUE);
+        arr = (mm_u64)(t->arr & t->arr_mask);
         cnt = (remaining == 0u) ? arr : (arr - remaining);
     } else {
         cnt -= ticks;
     }
     t->cnt = (mm_u32)(cnt & t->arr_mask);
-    if (wraps != 0u) {
-        tim_raise_update(t);
-    }
 }
-
-static void tim_flag(struct stm32_timer_inst *t, mm_u32 sr_bits, mm_u32 dier_bit);
-static mm_u32 tim_ccs(const struct stm32_timer_inst *t, int c);
 
 /* OCxM[3:0] of an output channel. */
 static mm_u32 tim_ocm(const struct stm32_timer_inst *t, int c)
@@ -286,7 +327,8 @@ static void tim_apply_ticks(struct stm32_timer_inst *t, mm_u64 ticks)
     }
 }
 
-static void tim_tick(struct stm32_timer_inst *t, mm_u64 cycles)
+/* Counts cycles that start cycles_ahead from now. */
+static void tim_run(struct stm32_timer_inst *t, mm_u64 cycles, mm_u64 cycles_ahead)
 {
     mm_u64 total;
     mm_u64 ticks;
@@ -296,7 +338,6 @@ static void tim_tick(struct stm32_timer_inst *t, mm_u64 cycles)
     int c;
     mm_bool tracked = MM_FALSE;
     if ((t->cr1 & CR1_CEN) == 0u) return;
-    if (!tim_clock_enabled(t)) return;
     div = (mm_u64)(t->psc + 1u);
     if (div == 0u) return;
     accum0 = t->psc_accum;
@@ -324,11 +365,40 @@ static void tim_tick(struct stm32_timer_inst *t, mm_u64 cycles)
                 tim_oc_match(t, c);
             }
         }
-        tim_oc_refresh(t, done * div - accum0);
+        tim_oc_refresh(t, cycles_ahead + done * div - accum0);
     }
     if (done < ticks) {
         tim_apply_ticks(t, ticks - done);
     }
+}
+
+static mm_u64 tim_cycles_to_overflow(const struct stm32_timer_inst *t)
+{
+    mm_u64 arr = (mm_u64)(t->arr & t->arr_mask);
+    mm_u64 cnt = (mm_u64)(t->cnt & t->arr_mask);
+    if (cnt > arr) cnt = arr;
+    return (((t->cr1 & CR1_DIR) != 0u) ? cnt + 1u : arr - cnt + 1u) *
+           ((mm_u64)t->psc + 1u) - t->psc_accum;
+}
+
+static void tim_tick(struct stm32_timer_inst *t, mm_u64 cycles)
+{
+    mm_u64 first = 0u;
+    t->load_age += cycles;
+    if ((t->cr1 & CR1_CEN) == 0u || !tim_clock_enabled(t)) return;
+    /* The period in progress keeps the old values, the rest runs on the new. */
+    if (tim_preload_pending(t)) {
+        first = tim_cycles_to_overflow(t);
+        if (first <= cycles) {
+            t->prev_div = (mm_u64)t->psc + 1u;
+            t->prev_period = tim_period(t);
+            t->load_age = cycles - first;
+        } else {
+            first = cycles;
+        }
+        tim_run(t, first, 0u);
+    }
+    tim_run(t, cycles - first, first);
 }
 
 static void tim_flag(struct stm32_timer_inst *t, mm_u32 sr_bits, mm_u32 dier_bit)
@@ -373,11 +443,6 @@ static mm_bool tim_edge_selected(const struct stm32_timer_inst *t, int c, mm_boo
     return (p != 0u) ? !rising : rising;
 }
 
-static mm_u64 tim_period(const struct stm32_timer_inst *t)
-{
-    return (mm_u64)(t->arr & t->arr_mask) + 1u;
-}
-
 /* Counter ticks in the last late_cycles; the last tick was psc_accum cycles ago. */
 static mm_u64 tim_ticks_since(const struct stm32_timer_inst *t, mm_u64 late_cycles)
 {
@@ -391,7 +456,13 @@ static mm_u32 tim_count_at(const struct stm32_timer_inst *t, mm_u64 late_cycles)
 {
     mm_u64 period = tim_period(t);
     mm_u64 cnt = (mm_u64)(t->cnt & t->arr_mask);
-    mm_u64 back = tim_ticks_since(t, late_cycles) % period;
+    mm_u64 back;
+    if (t->prev_period != 0u && late_cycles > t->load_age) {
+        /* Before the load the counter ran up to the overflow on the old values. */
+        back = ((late_cycles - t->load_age - 1u) / t->prev_div) % t->prev_period;
+        return (mm_u32)(((t->cr1 & CR1_DIR) != 0u) ? back : t->prev_period - 1u - back);
+    }
+    back = tim_ticks_since(t, late_cycles) % period;
     if ((t->cr1 & CR1_DIR) != 0u) {
         return (mm_u32)((cnt + back) % period);
     }
@@ -401,6 +472,7 @@ static mm_u32 tim_count_at(const struct stm32_timer_inst *t, mm_u64 late_cycles)
 static void tim_capture(struct stm32_timer_inst *t, int c, mm_u32 value)
 {
     t->ccr[c - 1] = value & t->arr_mask;
+    t->ccr_pre[c - 1] = t->ccr[c - 1];
     if ((t->sr & CC_BIT(c)) != 0u) {
         t->sr |= CC_OF(c);
     }
@@ -410,21 +482,27 @@ static void tim_capture(struct stm32_timer_inst *t, int c, mm_u32 value)
 /* Slave reset mode: the trigger edge restarts counter and prescaler. */
 static void tim_slave_reset(struct stm32_timer_inst *t, mm_u64 late_cycles)
 {
-    mm_u64 div = (mm_u64)t->psc + 1u;
-    mm_u64 period = tim_period(t);
+    mm_u64 div;
+    mm_u64 period;
     mm_u64 ticks = 0u;
-    mm_u64 arr = (mm_u64)(t->arr & t->arr_mask);
 
+    if ((t->cr1 & CR1_UDIS) == 0u) {
+        tim_load_preloads(t);
+    }
+    div = (mm_u64)t->psc + 1u;
+    period = tim_period(t);
     t->psc_accum = 0u;
+    t->prev_period = 0u;
     if ((t->cr1 & CR1_CEN) != 0u && tim_clock_enabled(t)) {
         ticks = (late_cycles / div) % period;
         t->psc_accum = late_cycles % div;
     }
-    t->cnt = (mm_u32)(((t->cr1 & CR1_DIR) != 0u) ? (arr + period - ticks) % period : ticks);
+    t->cnt = (mm_u32)(((t->cr1 & CR1_DIR) != 0u) ? (period - 1u - ticks) : ticks);
     if ((t->cr1 & (CR1_URS | CR1_UDIS)) == 0u) {
         tim_flag(t, SR_UIF, DIER_UIE);
     }
     tim_flag(t, SR_TIF, DIER_TIE);
+    tim_oc_refresh(t, 0u);
 }
 
 void stm32_timers_input_edge(struct stm32_timers_state *state, mm_u32 tim, int ti,
@@ -500,12 +578,12 @@ static mm_bool tim_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 *
         return MM_TRUE;
     }
     if (offset >= TIM_PSC && (offset + size_bytes) <= (TIM_PSC + 4u)) {
-        reg = t->psc & 0xFFFFu;
+        reg = t->psc_pre & 0xFFFFu;
         *value_out = read_slice(reg, offset - TIM_PSC, size_bytes);
         return MM_TRUE;
     }
     if (offset >= TIM_ARR && (offset + size_bytes) <= (TIM_ARR + 4u)) {
-        reg = t->arr & t->arr_mask;
+        reg = t->arr_pre & t->arr_mask;
         *value_out = read_slice(reg, offset - TIM_ARR, size_bytes);
         return MM_TRUE;
     }
@@ -524,7 +602,7 @@ static mm_bool tim_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 *
     }
     if (offset >= TIM_CCR1 && (offset + size_bytes) <= (TIM_CCR4 + 4u)) {
         int c = (int)((offset - TIM_CCR1) / 4u) + 1;
-        *value_out = read_slice(t->ccr[c - 1] & t->arr_mask,
+        *value_out = read_slice(t->ccr_pre[c - 1] & t->arr_mask,
                                 offset - TIM_CCR1 - (mm_u32)(c - 1) * 4u, size_bytes);
         /* Reading the captured value acknowledges the capture. */
         if (tim_ccs(t, c) != CCS_OUTPUT && !mmio_peek_mode()) {
@@ -548,6 +626,7 @@ static mm_bool tim_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 
 
     if ((offset + size_bytes) <= (TIM_CR1 + 4u)) {
         t->cr1 = apply_write(t->cr1, offset - TIM_CR1, size_bytes, value) & 0xFFFFu;
+        tim_load_unbuffered(t);
         tim_oc_refresh(t, 0u);
         return MM_TRUE;
     }
@@ -581,13 +660,10 @@ static mm_bool tim_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 
             tim_flag(t, SR_TIF, DIER_TIE);
         }
         if ((egr & EGR_UG) != 0u) {
-            if ((t->cr1 & CR1_DIR) != 0u) {
-                t->cnt = t->arr & t->arr_mask;
-            } else {
-                t->cnt = 0u;
-            }
+            tim_update_event(t, MM_FALSE);
+            t->cnt = ((t->cr1 & CR1_DIR) != 0u) ? (t->arr & t->arr_mask) : 0u;
             t->psc_accum = 0u;
-            tim_raise_update(t);
+            t->prev_period = 0u;
         }
         tim_oc_refresh(t, 0u);
         return MM_TRUE;
@@ -598,11 +674,12 @@ static mm_bool tim_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 
         return MM_TRUE;
     }
     if (offset >= TIM_PSC && (offset + size_bytes) <= (TIM_PSC + 4u)) {
-        t->psc = apply_write(t->psc, offset - TIM_PSC, size_bytes, value) & 0xFFFFu;
+        t->psc_pre = apply_write(t->psc_pre, offset - TIM_PSC, size_bytes, value) & 0xFFFFu;
         return MM_TRUE;
     }
     if (offset >= TIM_ARR && (offset + size_bytes) <= (TIM_ARR + 4u)) {
-        t->arr = apply_write(t->arr, offset - TIM_ARR, size_bytes, value) & t->arr_mask;
+        t->arr_pre = apply_write(t->arr_pre, offset - TIM_ARR, size_bytes, value) & t->arr_mask;
+        tim_load_unbuffered(t);
         tim_oc_refresh(t, 0u);
         return MM_TRUE;
     }
@@ -613,6 +690,7 @@ static mm_bool tim_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 
     if (offset >= TIM_CCMR1 && (offset + size_bytes) <= (TIM_CCMR2 + 4u)) {
         mm_u32 i = (offset - TIM_CCMR1) / 4u;
         t->ccmr[i] = apply_write(t->ccmr[i], offset - TIM_CCMR1 - i * 4u, size_bytes, value);
+        tim_load_unbuffered(t);
         tim_oc_refresh(t, 0u);
         return MM_TRUE;
     }
@@ -625,8 +703,10 @@ static mm_bool tim_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 
         int c = (int)((offset - TIM_CCR1) / 4u) + 1;
         /* CCRx is read-only while the channel captures. */
         if (tim_ccs(t, c) == CCS_OUTPUT) {
-            t->ccr[c - 1] = apply_write(t->ccr[c - 1], offset - TIM_CCR1 - (mm_u32)(c - 1) * 4u,
-                                        size_bytes, value) & t->arr_mask;
+            t->ccr_pre[c - 1] = apply_write(t->ccr_pre[c - 1],
+                                            offset - TIM_CCR1 - (mm_u32)(c - 1) * 4u,
+                                            size_bytes, value) & t->arr_mask;
+            tim_load_unbuffered(t);
         }
         tim_oc_refresh(t, 0u);
         return MM_TRUE;
@@ -684,6 +764,7 @@ void stm32_timers_init(struct stm32_timers_state *state,
         t->irq = irq_map[i];
         t->arr_mask = (i == 0u || i == 3u) ? 0xFFFFFFFFu : 0xFFFFu;
         t->arr = t->arr_mask;
+        t->arr_pre = t->arr_mask;
         memset(t->oc_out, MM_GPIO_LEVEL_Z, sizeof(t->oc_out));
         t->rcc_regs = (soc != 0 && soc->rcc_regs != 0) ? soc->rcc_regs() : 0;
         t->sec_reg = tz1;
@@ -717,10 +798,14 @@ void stm32_timers_reset(struct stm32_timers_state *state)
         t->cnt = 0u;
         t->psc = 0u;
         t->arr = t->arr_mask;
+        t->psc_pre = 0u;
+        t->arr_pre = t->arr_mask;
         t->smcr = 0u;
         memset(t->ccmr, 0, sizeof(t->ccmr));
         t->ccer = 0u;
         memset(t->ccr, 0, sizeof(t->ccr));
+        memset(t->ccr_pre, 0, sizeof(t->ccr_pre));
+        t->prev_period = 0u;
         memset(t->icpsc_count, 0, sizeof(t->icpsc_count));
         memset(t->ocref, 0, sizeof(t->ocref));
         memset(t->oc_out, MM_GPIO_LEVEL_Z, sizeof(t->oc_out));

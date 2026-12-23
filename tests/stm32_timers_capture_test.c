@@ -40,6 +40,7 @@
 
 #define CEN    (1u << 0)
 #define DIR    (1u << 4)
+#define ARPE   (1u << 7)
 #define CC1IF  (1u << 1)
 #define CC2IF  (1u << 2)
 #define TIF    (1u << 6)
@@ -227,6 +228,7 @@ static int test_backdating_with_prescaler(void)
 {
     setup();
     wr(PSC, 3u);
+    wr(EGR, 1u);
     wr(CR1, CEN);
     stm32_timers_tick(&g_tim, 400u);
     if (rd(CNT) != 100u) return 1;
@@ -243,6 +245,7 @@ static int test_pwm_input_slave_reset(void)
 {
     setup();
     wr(PSC, 3u);
+    wr(EGR, 1u);
     wr(CCMR1, 0x01u | 0x0200u);
     wr(CCER, 0x1u | 0x10u | 0x20u);
     wr(SMCR, 0x4u | (0x5u << 4));
@@ -262,6 +265,72 @@ static int test_pwm_input_slave_reset(void)
     if (rd(CCR1) != 53u) return 1;
     if (rd(CNT) != 0u) return 1;
     return 0;
+}
+
+static int test_slave_reset_loads_prescaler(void)
+{
+    setup();
+    wr(SMCR, 0x4u | (0x5u << 4));
+    wr(CR1, CEN);
+    wr(PSC, 3u);
+    stm32_timers_tick(&g_tim, 50u);
+    if (rd(CNT) != 50u) return 1;
+    edge(1, MM_TRUE, 0u);
+    stm32_timers_tick(&g_tim, 8u);
+    return rd(CNT) != 2u;
+}
+
+/* The update at cycle 100 loads a new value; the edges are older than that. */
+static mm_u32 capture_across_load(mm_u32 cr1, mm_u32 reg, mm_u32 value, mm_u64 late)
+{
+    setup();
+    wr(ARR, 99u);
+    wr(CR1, cr1);
+    wr(EGR, 1u);
+    wr(CCMR1, 0x01u);
+    wr(CCER, 0x1u);
+    wr(CR1, cr1 | CEN);
+    stm32_timers_tick(&g_tim, 50u);
+    wr(reg, value);
+    stm32_timers_tick(&g_tim, 60u);
+    edge(1, MM_TRUE, late);
+    return rd(CCR1);
+}
+
+static int test_backdating_across_a_preload(void)
+{
+    if (capture_across_load(ARPE, ARR, 49u, 20u) != 90u) return 1;
+    if (capture_across_load(ARPE, ARR, 49u, 11u) != 99u) return 1;
+    if (capture_across_load(ARPE, ARR, 49u, 10u) != 0u) return 1;
+    if (capture_across_load(ARPE, ARR, 49u, 4u) != 6u) return 1;
+    if (capture_across_load(0u, PSC, 3u, 20u) != 90u) return 1;
+    if (capture_across_load(0u, PSC, 3u, 4u) != 1u) return 1;
+    if (capture_across_load(DIR, PSC, 3u, 20u) != 9u) return 1;
+    if (capture_across_load(DIR, PSC, 3u, 11u) != 0u) return 1;
+    return capture_across_load(DIR, PSC, 3u, 10u) != 99u;
+}
+
+static int test_slave_reset_holds_preloads_with_udis(void)
+{
+    setup();
+    wr(SMCR, 0x4u | (0x5u << 4));
+    wr(CR1, CEN | (1u << 1));
+    wr(PSC, 3u);
+    stm32_timers_tick(&g_tim, 50u);
+    edge(1, MM_TRUE, 0u);
+    stm32_timers_tick(&g_tim, 8u);
+    return rd(CNT) != 8u;
+}
+
+static int test_slave_reset_down_counter(void)
+{
+    setup();
+    wr(ARR, 99u);
+    wr(SMCR, 0x4u | (0x5u << 4));
+    wr(CR1, CEN | DIR);
+    stm32_timers_tick(&g_tim, 50u);
+    edge(1, MM_TRUE, 3u);
+    return rd(CNT) != 96u;
 }
 
 static int test_slave_reset_respects_urs(void)
@@ -294,7 +363,11 @@ int main(void)
         { "backdating_wraps_through_arr", test_backdating_wraps_through_arr },
         { "backdating_down_counter", test_backdating_down_counter },
         { "backdating_with_prescaler", test_backdating_with_prescaler },
+        { "backdating_across_a_preload", test_backdating_across_a_preload },
         { "pwm_input_slave_reset", test_pwm_input_slave_reset },
+        { "slave_reset_loads_prescaler", test_slave_reset_loads_prescaler },
+        { "slave_reset_holds_preloads_with_udis", test_slave_reset_holds_preloads_with_udis },
+        { "slave_reset_down_counter", test_slave_reset_down_counter },
         { "slave_reset_respects_urs", test_slave_reset_respects_urs },
     };
     size_t i;

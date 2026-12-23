@@ -54,6 +54,16 @@ struct stm32_timer_inst {
     mm_u32 ccmr[2];
     mm_u32 ccer;
     mm_u32 ccr[4];
+    /* Preload registers, what software reads and writes; psc, arr and ccr
+     * above are the active values. */
+    mm_u32 psc_pre;
+    mm_u32 arr_pre;
+    mm_u32 ccr_pre[4];
+    /* Divider and period until the last overflow that loaded new values,
+     * load_age cycles ago. prev_period is 0 when there is nothing to recall. */
+    mm_u64 prev_div;
+    mm_u64 prev_period;
+    mm_u64 load_age;
     mm_u8 icpsc_count[4];
     mm_u8 ocref[4];  /* OCxREF */
     mm_u8 oc_out[4]; /* OCx output level last reported */
