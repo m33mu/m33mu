@@ -243,7 +243,10 @@ static mm_bool covdump_read_region(const struct mm_memmap *map,
     addr = r->start;
     for (i = 0; i < len; ++i) {
         mm_u8 v = 0;
-        if (!mm_memmap_read8(map, sec, addr + (mm_u32)i, &v)) {
+        enum mm_access_mode prev_mode = mm_memmap_set_access_mode(MM_ACCESS_MODE_DEBUG);
+        mm_bool ok = mm_memmap_read8(map, sec, addr + (mm_u32)i, &v);
+        (void)mm_memmap_set_access_mode(prev_mode);
+        if (!ok) {
             snprintf(err, errsz,
                      "%s: address 0x%08lx is not mapped in the %s state",
                      what, (unsigned long)(addr + (mm_u32)i),

@@ -33,6 +33,7 @@ static mm_u32 g_memwatch_pc = 0;
 static struct mm_memmap *g_current_map = 0;
 static mm_bool g_dma_access = MM_FALSE;
 static enum mm_sec_state g_dma_sec = MM_NONSECURE;
+static enum mm_access_mode g_access_mode = MM_ACCESS_MODE_CPU;
 
 #define MM_INTERCEPT_OK(map, type, sec, addr, size) \
     (g_dma_access || (map)->interceptor == 0 || \
@@ -94,7 +95,10 @@ static mm_bool memmap_read_old_bytes(const struct mm_memmap *map, enum mm_sec_st
     mm_u32 base;
     mm_u32 size_limit;
     mm_u32 offset;
-    mm_u32 val;
+    mm_u32 val = 0;
+    enum mm_access_mode prev_mode;
+    mm_bool peeked;
+    mm_bool ok;
 
     if (map == 0 || out == 0 || size == 0u) {
         return MM_FALSE;
@@ -142,13 +146,17 @@ static mm_bool memmap_read_old_bytes(const struct mm_memmap *map, enum mm_sec_st
         }
     }
     mmio_set_active_sec(sec);
-    if (mmio_bus_peek(&map->mmio, addr, size, out) == MMIO_PEEK_OK) {
+    prev_mode = mm_memmap_set_access_mode(MM_ACCESS_MODE_DEBUG);
+    peeked = mmio_bus_peek(&map->mmio, addr, size, out) == MMIO_PEEK_OK;
+    ok = peeked || mmio_bus_read(&map->mmio, addr, size, &val);
+    (void)mm_memmap_set_access_mode(prev_mode);
+    if (peeked) {
         if (flags_out != 0) {
             *flags_out = MM_TRACE_MEM_MMIO;
         }
         return MM_TRUE;
     }
-    if (mmio_bus_read(&map->mmio, addr, size, &val)) {
+    if (ok) {
         if (size == 1u) {
             out[0] = (mm_u8)(val & 0xffu);
         } else if (size == 2u) {
@@ -335,6 +343,29 @@ void mm_memmap_set_bus_attr(struct mm_memmap *map, mm_bus_attr_cb fn, void *opaq
     if (map == 0) return;
     map->bus_attr = fn;
     map->bus_attr_opaque = opaque;
+}
+
+enum mm_access_mode mm_memmap_set_access_mode(enum mm_access_mode mode)
+{
+    enum mm_access_mode prev = g_access_mode;
+
+    g_access_mode = mode;
+    return prev;
+}
+
+enum mm_access_mode mm_memmap_access_mode(void)
+{
+    return g_access_mode;
+}
+
+mm_bool mm_memmap_unfiltered(void)
+{
+    return g_access_mode == MM_ACCESS_MODE_MASTER || g_access_mode == MM_ACCESS_MODE_DEBUG;
+}
+
+mm_bool mm_memmap_events_enabled(void)
+{
+    return g_access_mode == MM_ACCESS_MODE_CPU && !mmio_peek_mode();
 }
 
 enum mm_sec_state mm_memmap_bus_sec(mm_u32 addr)

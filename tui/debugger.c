@@ -131,11 +131,16 @@ static mm_bool ram_addr(const struct mm_memmap *map, mm_u32 addr)
 static mm_bool read_byte(const struct mm_cpu *cpu, const struct mm_memmap *map,
                          mm_u32 addr, mm_u8 *value)
 {
+    enum mm_access_mode prev_mode;
+    mm_bool ok;
     if (!ram_addr(map, addr) &&
         !in_range(addr, map->flash_base_s, map->flash_size_s) &&
         !in_range(addr, map->flash_base_ns, map->flash_size_ns) &&
         !in_range(addr, map->flash_base_s2, map->flash_size_s2)) return MM_FALSE;
-    return mm_memmap_read8(map, cpu->sec_state, addr, value);
+    prev_mode = mm_memmap_set_access_mode(MM_ACCESS_MODE_DEBUG);
+    ok = mm_memmap_read8(map, cpu->sec_state, addr, value);
+    (void)mm_memmap_set_access_mode(prev_mode);
+    return ok;
 }
 
 int mm_tui_debug_data_bytes_per_row(int width)
@@ -539,9 +544,11 @@ void mm_tui_debug_command(struct mm_tui *tui, struct mm_cpu *cpu,
         tui->debugger_show_backtrace = MM_FALSE;
         snprintf(tui->debugger_message, sizeof(tui->debugger_message), "Stepping");
     } else if (strcmp(cmd, "n") == 0 || strcmp(cmd, "next") == 0) {
+        enum mm_access_mode prev_mode = mm_memmap_set_access_mode(MM_ACCESS_MODE_DEBUG);
         struct mm_fetch_result fetch = mm_fetch_t32_memmap_at(map, cpu->sec_state,
                                                                 cpu->r[15] & ~1u);
         enum mm_op_kind kind = MM_OP_UNDEFINED;
+        (void)mm_memmap_set_access_mode(prev_mode);
         if (!fetch.fault) kind = mm_decode_t32(&fetch).kind;
         tui->debugger_frame_count = 0u;
         tui->debugger_frame_selected = 0u;

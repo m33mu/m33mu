@@ -187,17 +187,28 @@ static struct mm_memmap *eth_map(void)
 static mm_bool eth_dma_read32(mm_u32 addr, mm_u32 *out)
 {
     struct mm_memmap *map = eth_map();
+    enum mm_access_mode prev_mode;
+    mm_bool ok;
     if (map == 0 || out == 0) return MM_FALSE;
-    if (mm_memmap_read(map, MM_NONSECURE, addr, 4u, out)) return MM_TRUE;
-    return mm_memmap_read(map, MM_SECURE, addr, 4u, out);
+    /* A blocked first try would read 0 instead of failing. */
+    prev_mode = mm_memmap_set_access_mode(MM_ACCESS_MODE_MASTER);
+    ok = mm_memmap_read(map, MM_NONSECURE, addr, 4u, out) ||
+         mm_memmap_read(map, MM_SECURE, addr, 4u, out);
+    (void)mm_memmap_set_access_mode(prev_mode);
+    return ok;
 }
 
 static mm_bool eth_dma_write32(mm_u32 addr, mm_u32 value)
 {
     struct mm_memmap *map = eth_map();
+    enum mm_access_mode prev_mode;
+    mm_bool ok;
     if (map == 0) return MM_FALSE;
-    if (mm_memmap_write(map, MM_NONSECURE, addr, 4u, value)) return MM_TRUE;
-    return mm_memmap_write(map, MM_SECURE, addr, 4u, value);
+    prev_mode = mm_memmap_set_access_mode(MM_ACCESS_MODE_MASTER);
+    ok = mm_memmap_write(map, MM_NONSECURE, addr, 4u, value) ||
+         mm_memmap_write(map, MM_SECURE, addr, 4u, value);
+    (void)mm_memmap_set_access_mode(prev_mode);
+    return ok;
 }
 
 static mm_bool eth_dma_read_desc(mm_u32 addr, struct eth_desc *desc)

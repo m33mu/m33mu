@@ -531,15 +531,31 @@ static mm_bool gdb_fault_clock_add(struct mm_gdb_stub *stub, mm_u64 value)
     return MM_TRUE;
 }
 
+/* Debug accesses, retried in the other security state. */
+static mm_bool gdb_read8(struct mm_memmap *map, enum mm_sec_state sec, mm_u32 addr, mm_u8 *out)
+{
+    enum mm_sec_state alt = (sec == MM_SECURE) ? MM_NONSECURE : MM_SECURE;
+    enum mm_access_mode prev_mode = mm_memmap_set_access_mode(MM_ACCESS_MODE_DEBUG);
+    mm_bool ok = mm_memmap_read8(map, sec, addr, out) || mm_memmap_read8(map, alt, addr, out);
+    (void)mm_memmap_set_access_mode(prev_mode);
+    return ok;
+}
+
+static mm_bool gdb_write8(struct mm_memmap *map, enum mm_sec_state sec, mm_u32 addr, mm_u8 value)
+{
+    enum mm_sec_state alt = (sec == MM_SECURE) ? MM_NONSECURE : MM_SECURE;
+    enum mm_access_mode prev_mode = mm_memmap_set_access_mode(MM_ACCESS_MODE_DEBUG);
+    mm_bool ok = mm_memmap_write8(map, sec, addr, value) || mm_memmap_write8(map, alt, addr, value);
+    (void)mm_memmap_set_access_mode(prev_mode);
+    return ok;
+}
+
 static mm_bool gdb_read_bytes(struct mm_memmap *map, enum mm_sec_state sec, mm_u32 addr, mm_u8 *dst, size_t len)
 {
     size_t i;
     for (i = 0; i < len; ++i) {
-        if (!mm_memmap_read8(map, sec, addr + (mm_u32)i, &dst[i])) {
-            enum mm_sec_state alt = (sec == MM_SECURE) ? MM_NONSECURE : MM_SECURE;
-            if (!mm_memmap_read8(map, alt, addr + (mm_u32)i, &dst[i])) {
-                return MM_FALSE;
-            }
+        if (!gdb_read8(map, sec, addr + (mm_u32)i, &dst[i])) {
+            return MM_FALSE;
         }
     }
     return MM_TRUE;
@@ -654,11 +670,8 @@ static mm_bool gdb_write_bytes(struct mm_memmap *map, enum mm_sec_state sec, mm_
     }
 
     for (i = 0; i < len; ++i) {
-        if (!mm_memmap_write8(map, sec, addr + (mm_u32)i, src[i])) {
-            enum mm_sec_state alt = (sec == MM_SECURE) ? MM_NONSECURE : MM_SECURE;
-            if (!mm_memmap_write8(map, alt, addr + (mm_u32)i, src[i])) {
-                return MM_FALSE;
-            }
+        if (!gdb_write8(map, sec, addr + (mm_u32)i, src[i])) {
+            return MM_FALSE;
         }
     }
     return MM_TRUE;
@@ -756,17 +769,8 @@ static mm_bool gdb_fetch_hw1(struct mm_memmap *map, enum mm_sec_state sec, mm_u3
 {
     mm_u8 b0;
     mm_u8 b1;
-    if (!mm_memmap_read8(map, sec, addr, &b0)) {
-        enum mm_sec_state alt = (sec == MM_SECURE) ? MM_NONSECURE : MM_SECURE;
-        if (!mm_memmap_read8(map, alt, addr, &b0)) {
-            return MM_FALSE;
-        }
-    }
-    if (!mm_memmap_read8(map, sec, addr + 1u, &b1)) {
-        enum mm_sec_state alt = (sec == MM_SECURE) ? MM_NONSECURE : MM_SECURE;
-        if (!mm_memmap_read8(map, alt, addr + 1u, &b1)) {
-            return MM_FALSE;
-        }
+    if (!gdb_read8(map, sec, addr, &b0) || !gdb_read8(map, sec, addr + 1u, &b1)) {
+        return MM_FALSE;
     }
     *out_hw = (mm_u16)(b0 | ((mm_u16)b1 << 8));
     return MM_TRUE;
@@ -776,7 +780,9 @@ static mm_u32 gdb_canonical_break_addr(struct mm_memmap *map, enum mm_sec_state 
 {
     mm_u32 even_addr = addr & ~1u;
     if (map != 0 && even_addr >= 2u) {
+        enum mm_access_mode prev_mode = mm_memmap_set_access_mode(MM_ACCESS_MODE_DEBUG);
         struct mm_fetch_result prev = mm_fetch_t32_memmap_at(map, sec, even_addr - 2u);
+        (void)mm_memmap_set_access_mode(prev_mode);
         if (!prev.fault && prev.len == 4u && (prev.pc_fetch + 2u) == even_addr) {
             return prev.pc_fetch | 1u;
         }
