@@ -173,8 +173,49 @@ static int test_long_console_message_arrives_whole(void)
     return 0;
 }
 
+static enum mm_bus_verdict refuse_all(void *opaque, enum mm_access_type type,
+                                      enum mm_sec_state sec, mm_u32 addr, mm_u32 size)
+{
+    (void)opaque;
+    (void)sec;
+    (void)addr;
+    (void)size;
+    return type == MM_ACCESS_EXEC ? MM_BUS_ERROR : MM_BUS_RAZWI;
+}
+
+/* The debugger reads and writes memory that the bus refuses to the CPU. */
+static int test_debugger_passes_the_bus_filter(void)
+{
+    static mm_u8 ram[16];
+    struct mmio_region regions[1];
+    struct mm_target_cfg cfg;
+    struct mm_memmap map;
+    mm_u8 v = 0u;
+
+    memset(regions, 0, sizeof(regions));
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.ram_base_ns = 0x20000000u;
+    cfg.ram_size_ns = sizeof(ram);
+    mm_memmap_init(&map, regions, 1u);
+    (void)mm_memmap_configure_ram(&map, &cfg, ram, MM_FALSE);
+    mm_memmap_set_bus_filter(&map, refuse_all, 0);
+    ram[1] = 0x5Au;
+    if (!gdb_read8(&map, MM_NONSECURE, 0x20000001u, &v) || v != 0x5Au ||
+        !gdb_write8(&map, MM_NONSECURE, 0x20000001u, 0xA5u) || ram[1] != 0xA5u ||
+        mm_memmap_access_mode() != MM_ACCESS_MODE_CPU) {
+        printf("gdbstub_packet_test: the bus filter stopped the debugger\n");
+        return 1;
+    }
+    if (!mm_memmap_read8(&map, MM_NONSECURE, 0x20000001u, &v) || v != 0u) {
+        printf("gdbstub_packet_test: the bus filter did not stop the CPU\n");
+        return 1;
+    }
+    return 0;
+}
+
 int main(void)
 {
+    if (test_debugger_passes_the_bus_filter() != 0) return 1;
     if (test_gdb_send_packet_keeps_full_1020_char_payload() != 0) return 1;
     if (test_long_console_message_arrives_whole() != 0) return 1;
     if (test_monitor_fault_clock_with_argument_adds_clock() != 0) return 1;

@@ -236,6 +236,18 @@ mm_bool mm_execution_irq_basepri_blocks_priority(const struct mm_cpu *cpu,
            mm_execution_irq_preempt_priority_value(basepri, prigroup) ? MM_TRUE : MM_FALSE;
 }
 
+mm_bool mm_execution_irq_fault_can_preempt(const struct mm_cpu *cpu, const struct mm_scs *scs,
+                                           const struct mm_nvic *nvic, enum mm_sec_state sec,
+                                           mm_u32 exc_num)
+{
+    if (cpu == 0 || scs == 0 || (cpu->primask_s | cpu->primask_ns | cpu->faultmask_s | cpu->faultmask_ns) != 0u ||
+        mm_execution_irq_basepri_blocks_system_exc_for_sec(cpu, scs, sec, exc_num)) {
+        return MM_FALSE;
+    }
+    return mm_execution_irq_priority_can_preempt_current(
+        cpu, scs, nvic, mm_execution_irq_system_exc_priority_for_sec(scs, sec, exc_num));
+}
+
 mm_bool mm_execution_irq_systick_pending_select(const struct mm_cpu *cpu,
                                       const struct mm_scs *scs,
                                       enum mm_sec_state *handler_sec_out)

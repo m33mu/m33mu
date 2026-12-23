@@ -214,7 +214,7 @@ static mm_u64 deadline_ns(mm_u64 vcycles, mm_u64 host0_ns, mm_u64 cpu_hz)
 }
 
 static int load_file_at(const char *path, mm_u8 *dst, size_t max_len, mm_u32 offset, size_t *loaded);
-static mm_bool raise_hard_fault(struct mm_cpu *cpu, struct mm_memmap *map, struct mm_scs *scs, mm_u32 fault_pc, mm_u32 fault_xpsr);
+static mm_bool raise_hard_fault(struct mm_cpu *cpu, struct mm_memmap *map, struct mm_scs *scs, mm_u32 fault_pc, mm_u32 fault_xpsr, enum mm_sec_state handler_sec);
 static struct mm_decoded decode_t32_fast(const struct mm_fetch_result *fetch,
                                          const struct mm_cpu *cpu,
                                          const struct mm_scs *scs);
@@ -3173,7 +3173,15 @@ static mm_bool handle_pc_write(struct mm_cpu *cpu,
     return MM_TRUE;
 }
 
-static mm_bool raise_hard_fault(struct mm_cpu *cpu, struct mm_memmap *map, struct mm_scs *scs, mm_u32 fault_pc, mm_u32 fault_xpsr)
+static enum mm_sec_state hard_fault_sec(const struct mm_cpu *cpu, const struct mm_scs *scs)
+{
+    if (cpu->sec_state == MM_SECURE && (scs->aircr_s & AIRCR_BFHFNMINS) != 0u) {
+        return MM_NONSECURE;
+    }
+    return cpu->sec_state;
+}
+
+static mm_bool raise_hard_fault(struct mm_cpu *cpu, struct mm_memmap *map, struct mm_scs *scs, mm_u32 fault_pc, mm_u32 fault_xpsr, enum mm_sec_state handler_sec)
 {
     mm_u32 handler = 0;
     mm_u32 sp;
@@ -3185,7 +3193,6 @@ static mm_bool raise_hard_fault(struct mm_cpu *cpu, struct mm_memmap *map, struc
     enum mm_mode pre_mode;
     mm_u32 frame[8];
     enum mm_sec_state sec;
-    enum mm_sec_state handler_sec;
     enum mm_sec_state stack_sec;
     int i;
 
@@ -3194,10 +3201,6 @@ static mm_bool raise_hard_fault(struct mm_cpu *cpu, struct mm_memmap *map, struc
     }
 
     sec = cpu->sec_state;
-    handler_sec = sec;
-    if (sec == MM_SECURE && (scs->aircr_s & AIRCR_BFHFNMINS) != 0u) {
-        handler_sec = MM_NONSECURE;
-    }
     stack_sec = sec;
     scs->hfsr |= (1u << 30); /* FORCED */
     (void)mm_exception_read_handler(map, scs, handler_sec, MM_VECT_HARDFAULT, &handler);
@@ -3385,6 +3388,22 @@ static mm_bool enter_exception_ex(struct mm_cpu *cpu,
                                   mm_u32 xpsr_in,
                                   enum mm_sec_state handler_sec);
 
+/* A fetch that the bus filter refused: IBUSERR, without BFAR. */
+static mm_bool raise_fetch_bus_fault(struct mm_cpu *cpu, struct mm_memmap *map, struct mm_scs *scs, mm_u32 fault_pc, mm_u32 fault_xpsr)
+{
+    enum mm_sec_state target = ((scs->aircr_s & AIRCR_BFHFNMINS) != 0u) ? MM_NONSECURE : MM_SECURE;
+    /* BUSFAULTENA is one bit; Non-secure code can write it only with BFHFNMINS. */
+    mm_u32 shcsr = scs->shcsr_s | (target == MM_NONSECURE ? scs->shcsr_ns : 0u);
+
+    mm_execution_exception_record_bus_fault(scs, target, 0u, BFSR_IBUSERR);
+    if ((shcsr & (1u << 17)) != 0u &&
+        mm_execution_irq_fault_can_preempt(cpu, scs, nvic_for_cpu(cpu), target, MM_VECT_BUSFAULT)) {
+        mm_scs_exception_set_active(scs, target, MM_VECT_BUSFAULT);
+        return enter_exception_ex(cpu, map, scs, MM_VECT_BUSFAULT, fault_pc, fault_xpsr, target);
+    }
+    return raise_hard_fault(cpu, map, scs, fault_pc, fault_xpsr, target);
+}
+
 static mm_bool raise_mem_fault(struct mm_cpu *cpu, struct mm_memmap *map, struct mm_scs *scs, mm_u32 fault_pc, mm_u32 fault_xpsr, mm_u32 addr, mm_bool is_exec)
 {
     enum mm_sec_state sec;
@@ -3413,6 +3432,10 @@ static mm_bool raise_mem_fault(struct mm_cpu *cpu, struct mm_memmap *map, struct
            (unsigned long)cpu->r[12]);
     if (g_quit_on_faults) {
         g_fault_pending = MM_TRUE;
+    }
+
+    if (is_exec && mm_memmap_take_bus_error()) {
+        return raise_fetch_bus_fault(cpu, map, scs, fault_pc, fault_xpsr);
     }
 
     /* TrustZone: if a SecureFault is pending (e.g. NS access to Secure attribution),
@@ -3473,7 +3496,7 @@ static mm_bool raise_mem_fault(struct mm_cpu *cpu, struct mm_memmap *map, struct
             return enter_exception(cpu, map, scs, MM_VECT_MEMMANAGE, fault_pc, fault_xpsr);
         }
     }
-    return raise_hard_fault(cpu, map, scs, fault_pc, fault_xpsr);
+    return raise_hard_fault(cpu, map, scs, fault_pc, fault_xpsr, hard_fault_sec(cpu, scs));
 }
 
 static mm_bool raise_usage_fault(struct mm_cpu *cpu, struct mm_memmap *map, struct mm_scs *scs, mm_u32 fault_pc, mm_u32 fault_xpsr, mm_u32 ufsr_bits)
@@ -3512,11 +3535,11 @@ static mm_bool raise_usage_fault(struct mm_cpu *cpu, struct mm_memmap *map, stru
     *cfsr |= ufsr_bits;
     if (sec == MM_NONSECURE) {
         if ((scs->shcsr_ns & (1u << 18)) == 0u) {
-            return raise_hard_fault(cpu, map, scs, fault_pc, fault_xpsr);
+            return raise_hard_fault(cpu, map, scs, fault_pc, fault_xpsr, hard_fault_sec(cpu, scs));
         }
     } else {
         if ((scs->shcsr_s & (1u << 18)) == 0u) {
-            return raise_hard_fault(cpu, map, scs, fault_pc, fault_xpsr);
+            return raise_hard_fault(cpu, map, scs, fault_pc, fault_xpsr, hard_fault_sec(cpu, scs));
         }
     }
     if (sec == MM_NONSECURE) {
@@ -3715,7 +3738,10 @@ static mm_bool cli_exception_raise_hard_fault(
     mm_u32 fault_xpsr)
 {
     (void)opaque;
-    return raise_hard_fault(cpu, map, scs, fault_pc, fault_xpsr);
+    if (cpu == 0 || scs == 0) {
+        return MM_FALSE;
+    }
+    return raise_hard_fault(cpu, map, scs, fault_pc, fault_xpsr, hard_fault_sec(cpu, scs));
 }
 
 static mm_bool cli_exception_raise_usage_fault(
