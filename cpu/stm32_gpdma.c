@@ -436,6 +436,20 @@ static mm_u32 gpdma_ch_read_reg(const struct stm32_gpdma_channel *ch, mm_u32 ch_
     }
 }
 
+static mm_bool gpdma_ns_access(const struct stm32_gpdma_state *d)
+{
+    enum mm_sec_state sec = d->access_sec != 0 ? d->access_sec(mmio_active_addr())
+                                               : mmio_active_sec();
+    return sec == MM_NONSECURE ? MM_TRUE : MM_FALSE;
+}
+
+static void gpdma_refused(const struct stm32_gpdma_state *d)
+{
+    if (d->illegal_access != 0 && !mmio_peek_mode()) {
+        d->illegal_access();
+    }
+}
+
 mm_bool stm32_gpdma_read(void *opaque, mm_u32 offset, mm_u32 size_bytes,
                          mm_u32 *value_out)
 {
@@ -460,15 +474,22 @@ mm_bool stm32_gpdma_read(void *opaque, mm_u32 offset, mm_u32 size_bytes,
         v = d->misr;
     } else if (offset == STM32_GPDMA_SMISR) {
         /* Secure read register (RM0517 16.8.5). */
-        v = (mmio_active_sec() == MM_NONSECURE) ? 0u : d->smisr;
+        if (gpdma_ns_access(d)) {
+            gpdma_refused(d);
+        } else {
+            v = d->smisr;
+        }
     } else if (offset >= STM32_GPDMA_CH_BASE) {
         mm_u32 ch_region = offset - STM32_GPDMA_CH_BASE;
         mm_u32 ch_idx = ch_region / STM32_GPDMA_CH_STRIDE;
         mm_u32 ch_offset = ch_region % STM32_GPDMA_CH_STRIDE;
         /* A secure channel reads as zero to non-secure agents (RM0517 16.4.15). */
-        if (ch_idx < d->num_channels &&
-            (!gpdma_ch_secure(d, ch_idx) || mmio_active_sec() != MM_NONSECURE)) {
-            v = gpdma_ch_read_reg(&d->ch[ch_idx], ch_offset);
+        if (ch_idx < d->num_channels) {
+            if (gpdma_ch_secure(d, ch_idx) && gpdma_ns_access(d)) {
+                gpdma_refused(d);
+            } else {
+                v = gpdma_ch_read_reg(&d->ch[ch_idx], ch_offset);
+            }
         }
     }
 
@@ -600,7 +621,7 @@ mm_bool stm32_gpdma_write(void *opaque, mm_u32 offset, mm_u32 size_bytes,
                           mm_u32 value)
 {
     struct stm32_gpdma_state *d = (struct stm32_gpdma_state *)opaque;
-    mm_bool ns = mmio_active_sec() == MM_NONSECURE;
+    mm_bool ns = gpdma_ns_access(d);
     mm_u32 ch_mask = gpdma_channel_mask(d);
     mm_u32 byte = offset & 3u;
     mm_u32 lanes;
@@ -617,7 +638,10 @@ mm_bool stm32_gpdma_write(void *opaque, mm_u32 offset, mm_u32 size_bytes,
     if (offset == STM32_GPDMA_SECCFGR) {
         mm_u32 wr_mask = ch_mask & ~gpdma_cfg_ro_mask(d);
         mm_u32 i;
-        if (ns) return MM_TRUE;
+        if (ns) {
+            gpdma_refused(d);
+            return MM_TRUE;
+        }
         d->seccfgr = (d->seccfgr & ~wr_mask) | (value & wr_mask);
         for (i = 0; i < d->num_channels && i < STM32_GPDMA_CH_COUNT; ++i) {
             if (!gpdma_ch_secure(d, i)) {
@@ -630,13 +654,21 @@ mm_bool stm32_gpdma_write(void *opaque, mm_u32 offset, mm_u32 size_bytes,
         d->privcfgr = (d->privcfgr & ~wr_mask) | (value & wr_mask);
     } else if (offset == STM32_GPDMA_RCFGLOCKR) {
         /* Lock bits can only be set, not cleared */
-        if (!ns) d->rcfglockr |= value & ch_mask;
+        if (ns) {
+            gpdma_refused(d);
+        } else {
+            d->rcfglockr |= value & ch_mask;
+        }
     } else if (offset >= STM32_GPDMA_CH_BASE) {
         mm_u32 ch_region = offset - STM32_GPDMA_CH_BASE;
         mm_u32 ch_idx = ch_region / STM32_GPDMA_CH_STRIDE;
         mm_u32 ch_offset = ch_region % STM32_GPDMA_CH_STRIDE;
-        if (ch_idx < d->num_channels && !(ns && gpdma_ch_secure(d, ch_idx))) {
-            gpdma_ch_write_reg(d, ch_idx, ch_offset, value, lanes);
+        if (ch_idx < d->num_channels) {
+            if (ns && gpdma_ch_secure(d, ch_idx)) {
+                gpdma_refused(d);
+            } else {
+                gpdma_ch_write_reg(d, ch_idx, ch_offset, value, lanes);
+            }
         }
     }
 

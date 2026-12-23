@@ -52,6 +52,7 @@ struct stm32_tamp_state {
     mm_u32 regs[0x58u / 4u];                /* 0x00 to 0x54 */
     mm_u32 bkp[STM32_TAMP_BKP_COUNT];
     mm_u32 warned;
+    void (*illegal_access)(void); /* optional: a Non-secure access was refused */
 };
 
 mm_bool stm32_tamp_init(struct stm32_tamp_state *s, const struct stm32_tamp_soc *soc,

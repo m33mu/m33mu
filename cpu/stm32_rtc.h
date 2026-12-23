@@ -97,10 +97,11 @@ struct stm32_rtc_state {
     mm_u64 due;                 /* cycles from the last flush to the next event */
     mm_bool irq_held[2];
     mm_u32 warned;
+    void (*illegal_access)(void); /* optional: a Non-secure access was refused */
 };
 
 /* Clears the whole state, sets soc and does a backup-domain reset. Comes before any
- * other call; nvic stays 0 until init. */
+ * other call; nvic stays 0 until init. Clears illegal_access too. */
 void stm32_rtc_power_on(struct stm32_rtc_state *s, const struct stm32_rtc_soc *soc);
 /* Registers both aliases. Keeps the saved state. */
 mm_bool stm32_rtc_init(struct stm32_rtc_state *s, const struct stm32_rtc_soc *soc,
