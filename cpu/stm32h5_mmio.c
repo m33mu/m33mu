@@ -304,14 +304,18 @@ extern void mm_system_request_reset(void);
 #define FLASH_ACR      0x000u
 #define FLASH_NSKEYR   0x004u
 #define FLASH_SECKEYR  0x008u
+#define FLASH_SECOBKKEYR 0x014u
 #define FLASH_NSSR     0x020u
 #define FLASH_SECSR    0x024u
 #define FLASH_NSCR     0x028u
 #define FLASH_SECCR    0x02cu
 #define FLASH_NSCCR    0x030u
 #define FLASH_SECCCR   0x034u
+#define FLASH_SECOBKCFGR 0x044u
 #define FLASH_OPTSR_CUR 0x050u
 #define FLASH_OPTSR_PRG 0x054u
+#define FLASH_SECBOOTR_CUR 0x088u
+#define FLASH_SECBOOTR_PRG 0x08Cu
 #define FLASH_ECCDETR   0x104u
 #define FLASH_OTPBLR_CUR 0x090u
 #define FLASH_OTPBLR_PRG 0x094u
@@ -2244,6 +2248,34 @@ static mm_bool flash_opt_unlocked(const struct flash_state *f)
     return (f->regs[FLASH_OPTCR / 4u] & FLASH_OPTCR_OPTLOCK) == 0u;
 }
 
+static mm_bool flash_reg_secure(mm_u32 offset)
+{
+    switch (offset & ~3u) {
+    case FLASH_SECKEYR:
+    case FLASH_SECOBKKEYR:
+    case FLASH_SECSR:
+    case FLASH_SECCR:
+    case FLASH_SECCCR:
+    case FLASH_SECOBKCFGR:
+    case FLASH_SECBOOTR_CUR:
+    case FLASH_SECBOOTR_PRG:
+    case FLASH_SECWM1R_PRG:
+    case FLASH_SECWM2R_PRG:
+        return MM_TRUE;
+    default:
+        return offset - FLASH_SECBB1R < 4u * FLASH_SECBB_NREGS ||
+               offset - FLASH_SECBB2R < 4u * FLASH_SECBB_NREGS;
+    }
+}
+
+static mm_bool flash_reg_refused(mm_u32 offset, mm_u32 size_bytes)
+{
+    if (!flash_reg_secure(offset) && !flash_reg_secure(offset + size_bytes - 1u)) {
+        return MM_FALSE;
+    }
+    return !stm32h5_trustzone_enabled() || stm32h5_gtzc_refuses(STM32H5_GTZC_EVENT_FLASH_REG);
+}
+
 static mm_bool flash_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 *value_out)
 {
     struct flash_state *f = (struct flash_state *)opaque;
@@ -2253,6 +2285,10 @@ static mm_bool flash_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32
     f->regs[FLASH_OPTCR / 4u] = (f->regs[FLASH_OPTCR / 4u] & ~FLASH_OPTCR_SWAP_BANK) |
                                 (f->swap_active ? FLASH_OPTCR_SWAP_BANK : 0u);
     if ((offset + size_bytes) > FLASH_SIZE) return MM_FALSE;
+    if (flash_reg_refused(offset, size_bytes)) {
+        *value_out = 0u;
+        return MM_TRUE;
+    }
     memcpy(value_out, (mm_u8 *)f->regs + offset, size_bytes);
     return MM_TRUE;
 }
@@ -2264,6 +2300,7 @@ static mm_bool flash_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u3
     mm_u32 sr_off;
     if (size_bytes == 0 || size_bytes > 4) return MM_FALSE;
     if ((offset + size_bytes) > FLASH_SIZE) return MM_FALSE;
+    if (flash_reg_refused(offset, size_bytes)) return MM_TRUE;
 
     if (offset == FLASH_NSKEYR || offset == FLASH_SECKEYR) {
         flash_handle_key(offset, value);
