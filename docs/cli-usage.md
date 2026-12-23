@@ -216,7 +216,8 @@ build/m33mu --cpu stm32h563 --backup:file=state.bkp:off=3600 app.bin
 
   Passing either flag turns on the flash TrustZone filter, which reads back zero
   when the security attribute of an access does not match the attribution of the
-  target sector, in both directions, exactly as silicon does. Passing neither
+  target sector, in both directions, exactly as silicon does. It also refuses
+  such writes and erases, with `WRPERR`. Passing neither
   leaves the filter inert and says so on stdout: which sectors are secure is a
   property of the board's option bytes rather than of the image, so there is
   nothing sound to infer from an image alone.

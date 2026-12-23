@@ -36,7 +36,7 @@ Goals:
 - Hours of idle time in a short run with `--no-realtime`.
 
 Non-goals: tamper detection, timestamps, binary and mixed counter modes, RTC outputs,
-privilege checks, GTZC illegal-access events, Stop, Standby and VBAT modes other than
+privilege checks, Stop, Standby and VBAT modes other than
 "power off, then on again", `RCC_RSR`, LSE failure and accuracy. See "Known
 limitations".
 
@@ -285,8 +285,6 @@ New in `cpu/stm32h5_mmio.h`:
 ```c
 /* Cycles until a watchdog interrupt or reset, (mm_u64)-1 if none runs. */
 mm_u64 stm32h5_watchdog_cycles_until_event(void);
-/* MM_TRUE once firmware opened an SRAM block to Non-secure. */
-mm_bool stm32h5_mpcbb_any_nonsecure(void);
 enum mm_sec_state stm32h5_access_sec(mm_u32 addr);
 mm_bool stm32h5_iwdg_running(void);
 /* TZEN: MM_FALSE with --no-tz or a Non-secure image. */
@@ -295,9 +293,9 @@ mm_bool stm32h5_trustzone_enabled(void);
 mm_u32 *stm32h5_pwr_regs(void);
 ```
 
-`stm32h5_mpcbb_any_nonsecure` has the same name and body as on the OCTOSPI branch, so
-a merge keeps one copy. `stm32h5_access_sec` is `MM_NONSECURE` when `mmio_active_sec()`
-or `mm_memmap_bus_sec(addr)` is. `stm32h5_trustzone_enabled` is `MM_FALSE` when
+`stm32h5_access_sec` is `MM_NONSECURE` when `mmio_active_sec()` or
+`mm_memmap_bus_sec(addr)` is, and `MM_SECURE` for a debugger.
+`stm32h5_trustzone_enabled` is `MM_FALSE` when
 `mm_target_current_cfg()` exists and its `mpcbb_block_secure` is 0: `src/main.c` clears
 that field in both cases. `tz_attr_for_addr` does not work here, H533 never has it.
 
@@ -792,10 +790,9 @@ H533. Accesses of 1, 2 and 4 bytes work at any alignment, and DMA works through
 
 MPCWM4 subregion A opens the range START × 32 to (START + LENGTH) × 32 when SREN = 1 and
 SEC = 0 (A p216-217). A Non-secure access outside it reads 0, is ignored and warns once
-per reset. As for the OCTOSPI windows, this applies only with TrustZone on and when some
-MPCBB block is Non-secure, which shows that the firmware uses TrustZone. A Secure access
-to an open range is illegal on hardware (A p197); it works here with a warning. The SAU
-check comes before all this and can fault, as for any address.
+per reset, and raises a GTZC illegal-access event. This applies only with TrustZone on. A
+Secure access to an open range is illegal on hardware (A p197); it works here with a
+warning. The SAU check comes before all this and can fault, as for any address.
 
 ## Security
 
@@ -830,6 +827,7 @@ The other `CR` bits (0xE4FC0020), `ICSR.RSF` and `OR` follow only `SEC`.
 
 - A `PRIVCFGR` write leaves the bits it may not change at their old value.
 - Non-secure writes to `RCC_SECCFGR` and `PWR_SECCFGR` are ignored (A p457, p505; C p468, p515).
+- Which refused accesses raise a GTZC event is in docs/gtzc-illegal-access.md.
 - `SECCFGR` survives a system reset, while `RCC_SECCFGR`, `PWR_SECCFGR` and MPCWM4 do
   not. Firmware must set them again.
 - With `--no-tz`, or a Non-secure image, TrustZone is off (TZEN = 0) and every access is
@@ -1114,7 +1112,7 @@ run with a missing image leaves the backup file byte-identical.
 - RTC outputs, reference clock detection, `LPCAL` and `DBG_RTC_STOP` are stored only or
   ignored. The end-of-century overflow does not reach TAMP.
 - Privilege is not checked: `PRIVCFGR` is storage.
-- No GTZC illegal-access event. The 0 of a blocked backup SRAM read is a choice.
+- The 0 of a blocked backup SRAM read is a choice.
 - A payload carries only the SRAM size, not the part. The CPU name in the file tells H563
   and H5F4 apart.
 - The WFI bound of a timer channel that has only a DMA request enabled (CCxDE) is the next
