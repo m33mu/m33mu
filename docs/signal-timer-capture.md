@@ -90,6 +90,8 @@ matches while firmware leaves the APB1 prescaler at 1.
   counting down, across a preload, PWM input, slave reset with URS and UDIS.
 - `tests/stm32_timers_pwm_test.c`: output edges, preload of `PSC`, `ARR` and
   `CCRx`, `UDIS`, `URS` and `UG`, slave reset and one-pulse mode.
+- `tests/firmware/test-stm32{h5f4,h563,h533}-signal-pwm-preload`: preload seen
+  at the pad, see [signal-record-gpio.md](signal-record-gpio.md).
 - `tests/signal_test.c`: the delay reported with each injected edge.
 - `tests/firmware/test-stm32h5f4-signal-timer-capture`: TIM2 channel 1 on PA5
   (AF1) measures an injected 100 us square wave (`fixture_square.sigc`),
