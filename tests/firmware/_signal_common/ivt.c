@@ -14,6 +14,7 @@ void HardFault_Handler(void)      __attribute__((weak, alias("default_handler"))
 void MemManage_Handler(void)      __attribute__((weak, alias("default_handler")));
 void BusFault_Handler(void)       __attribute__((weak, alias("default_handler")));
 void UsageFault_Handler(void)     __attribute__((weak, alias("default_handler")));
+void SecureFault_Handler(void)    __attribute__((weak, alias("default_handler")));
 void SVC_Handler(void)            __attribute__((weak, alias("default_handler")));
 void DebugMon_Handler(void)       __attribute__((weak, alias("default_handler")));
 void PendSV_Handler(void)         __attribute__((weak, alias("default_handler")));
@@ -21,6 +22,7 @@ void SysTick_Handler(void)        __attribute__((weak, alias("default_handler"))
 
 void RTC_Handler(void)    __attribute__((weak, alias("default_handler")));
 void RTC_S_Handler(void)  __attribute__((weak, alias("default_handler")));
+void GTZC_Handler(void)   __attribute__((weak, alias("default_handler")));
 void EXTI0_Handler(void)  __attribute__((weak, alias("default_handler")));
 void EXTI1_Handler(void)  __attribute__((weak, alias("default_handler")));
 void EXTI2_Handler(void)  __attribute__((weak, alias("default_handler")));
@@ -45,7 +47,8 @@ const uint32_t vector_table[16 + 150] = {
     [4] = (uint32_t)&MemManage_Handler,
     [5] = (uint32_t)&BusFault_Handler,
     [6] = (uint32_t)&UsageFault_Handler,
-    [7] = 0, [8] = 0, [9] = 0, [10] = 0,
+    [7] = (uint32_t)&SecureFault_Handler,
+    [8] = 0, [9] = 0, [10] = 0,
     [11] = (uint32_t)&SVC_Handler,
     [12] = (uint32_t)&DebugMon_Handler,
     [13] = 0,
@@ -54,6 +57,7 @@ const uint32_t vector_table[16 + 150] = {
     [16 ... 165] = (uint32_t)&default_handler,
     [16 + 2] = (uint32_t)&RTC_Handler,
     [16 + 3] = (uint32_t)&RTC_S_Handler,
+    [16 + 8] = (uint32_t)&GTZC_Handler,
     /* IRQn = 11+line -> vector_table[16 + 11 + line] = vector_table[27+line] */
     [27] = (uint32_t)&EXTI0_Handler,
     [28] = (uint32_t)&EXTI1_Handler,

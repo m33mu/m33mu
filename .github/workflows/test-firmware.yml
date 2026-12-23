@@ -369,6 +369,15 @@ jobs:
           expect_reject "--rtc:start: CPU nrf5340 has no RTC model" \
             build/m33mu --cpu nrf5340 --rtc:start=2026-03-01T12:00:00 --timeout 10 \
             tests/firmware/test-nrf5340/app.bin
+      - name: Run STM32H5 GTZC illegal-access firmware tests
+        # No --quit-on-faults: a blocked Non-secure call ends in a BusFault on
+        # purpose and the firmware recovers from it.
+        run: |
+          set -euo pipefail
+          for t in stm32h5f4 stm32h563 stm32h533; do
+            build/m33mu --cpu $t --expect-bkpt 0x7f --timeout 60 \
+              tests/firmware/test-$t-gtzc-illegal-access/app.bin
+          done
       - name: Run M2354 firmware tests (Cortex-M23 baseline)
         # First ARMv8-M Baseline target: the console test also covers the
         # Thumb-1 "mov pc, rN" dispatch and the "add sp, rN" frame setup that
