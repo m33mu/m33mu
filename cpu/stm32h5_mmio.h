@@ -68,6 +68,9 @@ struct stm32h5_mmio_variant {
     mm_u32 mpcbb_count;
     const mm_u32 *mpcbb_words;
 
+    /* Bits that the part has in TZIC registers 1..4, from its CMSIS header. */
+    const mm_u32 *gtzc_events;
+
     /* GPIO banks present, counting from GPIOA. */
     int gpio_count;
 
@@ -125,6 +128,7 @@ void stm32h5_otp_init(const struct stm32h5_mmio_variant *v, const char *target_n
 mm_u64 stm32h5_cpu_hz(void);
 mm_u32 *stm32h5_rcc_regs(void);
 mm_u32 *stm32h5_rcc_secure_regs(void);
+/* Raw TZSC words, at their register offsets. */
 mm_u32 *stm32h5_tzsc_regs(void);
 mm_u32 *stm32h5_pwr_regs(void);
 mm_bool stm32h5_tz_attr_for_addr(mm_u32 addr,
@@ -145,8 +149,7 @@ void stm32h5_sram2_erase(void);
 /* Timer output OCx of TIM2+tim (ch 1..4) onto the pins carrying it. */
 void mm_stm32h5_timer_output(mm_u32 tim, int ch, mm_u8 level, mm_u64 cycles_ahead);
 mm_bool stm32h5_mpcbb_block_secure(int bank, mm_u32 block_index);
-/* MM_TRUE once firmware opened an SRAM block to Non-secure. */
-mm_bool stm32h5_mpcbb_any_nonsecure(void);
+/* Security of the bus transaction. Always Secure for a debugger. */
 enum mm_sec_state stm32h5_access_sec(mm_u32 addr);
 /* TZEN: MM_FALSE with --no-tz or a Non-secure image. */
 mm_bool stm32h5_trustzone_enabled(void);

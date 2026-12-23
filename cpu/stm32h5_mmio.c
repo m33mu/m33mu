@@ -38,6 +38,7 @@
 #endif
 #include "stm32h5_mmio.h"
 #include "stm32h5_backup.h"
+#include "stm32h5_gtzc.h"
 #include "stm32h5_eth.h"
 #include "stm32h5_i2c.h"
 #include "m33mu/memmap.h"
@@ -109,14 +110,7 @@ extern void mm_system_request_reset(void);
 #define FLASH_OTP_BLOCK_SIZE 64u
 #define FLASH_OTP_BLOCK_COUNT 32u
 
-/* GTZC TZSC/TZIC (secure / non-secure aliases) */
-#define GTZC_TZSC_S_BASE 0x50032400u
-#define GTZC_TZSC_NS_BASE 0x40032400u
-#define GTZC_TZIC_S_BASE 0x50032800u
-#define GTZC_TZIC_NS_BASE 0x40032800u
-#define GTZC_TZSC_SIZE 0x400u
-#define GTZC_TZIC_SIZE 0x400u
-#define GTZC_BLK_SIZE 0x1000u
+#define SIMPLE_BLK_SIZE 0x1000u
 
 /* ICACHE/DCACHE base addresses (secure / non-secure aliases) */
 #define ICACHE_BASE     0x40030400u
@@ -143,11 +137,6 @@ extern void mm_system_request_reset(void);
 #define PKA_BASE     0x420c2000u
 #define PKA_SEC_BASE 0x520c2000u
 #define PKA_SIZE     0x2000u
-
-/* MPCBB base addresses */
-#define MPCBB1_BASE     0x40032c00u
-#define MPCBB1_SEC_BASE 0x50032c00u
-#define MPCBB_SIZE      0x400u
 
 /* EXTI base addresses */
 #define EXTI_BASE     0x44022000u
@@ -280,11 +269,6 @@ extern void mm_system_request_reset(void);
 #define HASH_SR_NBWE_SHIFT 16u
 
 #define TZSC_SECCFGR3_OFFSET 0x18u
-#define TZSC_AESSEC_BIT 16u
-#define TZSC_HASHSEC_BIT 17u
-#define TZSC_RNGSEC_BIT 18u
-#define TZSC_SAESSEC_BIT 19u
-#define TZSC_PKASEC_BIT 20u
 
 /* EXTI offsets (subset) */
 #define EXTI_RTSR1  0x000u
@@ -316,11 +300,6 @@ extern void mm_system_request_reset(void);
 #define GPIO_IDR_OFFSET STM32_GPIO_IDR_OFFSET
 #define GPIO_ODR_OFFSET STM32_GPIO_ODR_OFFSET
 #define GPIO_MODER_OFFSET STM32_GPIO_MODER_OFFSET
-
-/* MPCBB offsets */
-#define MPCBB_CR_OFFSET      0x000u
-#define MPCBB_SECCFGR_OFFSET 0x100u
-#define MPCBB_CR_INVSECSTATE (1u << 30)
 
 /* FLASH register offsets */
 #define FLASH_ACR      0x000u
@@ -420,11 +399,7 @@ struct pwr_state {
 };
 
 struct simple_blk {
-    mm_u32 regs[GTZC_BLK_SIZE / 4];
-};
-
-struct mpcbb_state {
-    mm_u32 regs[MPCBB_SIZE / 4];
+    mm_u32 regs[SIMPLE_BLK_SIZE / 4];
 };
 
 struct rng_state {
@@ -487,7 +462,6 @@ struct ucpd_state {
 static void rcc_update_ready(struct rcc_state *r);
 static void rcc_update_sysclk(struct rcc_state *r);
 static void pwr_update_vos(struct pwr_state *p);
-static void mpcbb_init_defaults(void);
 static void flash_sync_option_regs(struct flash_state *f);
 static void flash_option_regs_reset(struct flash_state *f);
 
@@ -515,10 +489,6 @@ struct rcc_region {
 static struct rcc_region rcc_alias[2];
 static struct pwr_state pwr;
 static mm_u32 pwr_bases[2] = { PWR_BASE, PWR_SEC_BASE };
-static struct simple_blk tzsc_s;
-static struct simple_blk tzsc_ns;
-static struct simple_blk tzic_s;
-static struct simple_blk tzic_ns;
 static struct simple_blk sbs;
 static struct simple_blk bsec;
 static struct simple_blk uid;
@@ -528,7 +498,6 @@ static mm_u32 dbgmcu_idcode;
 static struct simple_blk icache;
 static struct simple_blk dcache;
 static struct ucpd_state ucpd1_state;
-static struct mpcbb_state mpcbb[STM32H5_MPCBB_MAX];
 static struct rng_state rng;
 static struct hash_state hash_accel;
 static struct aes_state aes_accel;
@@ -550,7 +519,6 @@ static struct stm32_gpdma_state gpdma1;
 static struct stm32_gpdma_state gpdma2;
 static struct stm32_dma_router dma_router;
 static struct stm32_gpio_ctx gpio_ctx_data[STM32H5_GPIO_MAX * 2]; /* NS + S for each bank */
-static void *rng_ctx[2][4];
 static struct hash_ctx hash_ctx[2];
 static struct aes_ctx aes_ctx[2];
 static struct aes_ctx saes_ctx[2];
@@ -571,7 +539,6 @@ static void stm32h5_flash_bind_impl(struct mm_memmap *map, mm_u8 *flash, mm_u32 
                                     const struct mm_flash_persist *persist, mm_u32 flags);
 static void stm32h5_otp_init_impl(const char *target_name);
 
-#define mpcbb_words (V->mpcbb_words)
 
 /* GPDMA identity and channel wiring. Applied from both the reset path and
  * the registration path: registration runs after mm_target_soc_reset(),
@@ -601,9 +568,6 @@ static mm_u32 stm32h5_gpio_bank_read_seccfgr(void *opaque, int bank);
 static void exti_gpio_update(int bank, mm_u32 old_level, mm_u32 new_level);
 static mm_bool stm32h5_gpio_clock_enabled_cb(int bank);
 static void exti_gpio_update_cb(int bank, mm_u32 old_level, mm_u32 new_level);
-static mm_bool hash_requires_secure(const struct simple_blk *tzsc);
-static mm_bool aes_requires_secure(const struct simple_blk *tzsc, mm_bool is_saes);
-static mm_bool pka_requires_secure(const struct simple_blk *tzsc);
 
 static void ucpd_update_attach(struct ucpd_state *u)
 {
@@ -790,10 +754,6 @@ static void stm32h5_mmio_reset_impl(void)
     memset(&rcc, 0, sizeof(rcc));
     memset(&rcc_s, 0, sizeof(rcc_s));
     memset(&pwr, 0, sizeof(pwr));
-    memset(&tzsc_s, 0, sizeof(tzsc_s));
-    memset(&tzsc_ns, 0, sizeof(tzsc_ns));
-    memset(&tzic_s, 0, sizeof(tzic_s));
-    memset(&tzic_ns, 0, sizeof(tzic_ns));
     memset(&sbs, 0, sizeof(sbs));
     memset(&bsec, 0, sizeof(bsec));
     memset(&ucpd1_state, 0, sizeof(ucpd1_state));
@@ -824,7 +784,7 @@ static void stm32h5_mmio_reset_impl(void)
     if (secwm_valid) {
         flash_secwm_restore(&flash_ctl, secwm_saved);
     }
-    mpcbb_init_defaults();
+    stm32h5_gtzc_reset(V);
     /* Initialize GPDMA with shared implementation */
     gpdma_configure_and_reset();
     /* Initialize GPIO with shared implementation */
@@ -905,11 +865,6 @@ static void stm32h5_mmio_reset_impl(void)
     flash_sync_option_regs(&flash_ctl);
 }
 
-mm_u32 *stm32h5_tzsc_regs(void)
-{
-    return tzsc_s.regs;
-}
-
 mm_u32 *stm32h5_pwr_regs(void)
 {
     return pwr.regs;
@@ -917,7 +872,7 @@ mm_u32 *stm32h5_pwr_regs(void)
 
 static mm_bool tzsc_bit_is_secure(mm_u32 offset, mm_u32 bit)
 {
-    return ((tzsc_s.regs[offset / 4u] >> bit) & 1u) != 0u;
+    return ((stm32h5_tzsc_regs()[offset / 4u] >> bit) & 1u) != 0u;
 }
 
 mm_bool stm32h5_tz_attr_for_addr(mm_u32 addr,
@@ -952,47 +907,6 @@ mm_bool stm32h5_tz_attr_for_addr(mm_u32 addr,
     return MM_TRUE;
 }
 
-mm_bool stm32h5_mpcbb_block_secure(int bank, mm_u32 block_index)
-{
-    mm_u32 word;
-    mm_u32 bit;
-    mm_u32 val;
-    mm_bool sec;
-    if (bank < 0 || bank >= (int)V->mpcbb_count) {
-        return MM_FALSE;
-    }
-    word = block_index / 32u;
-    if (word >= mpcbb_words[bank]) {
-        return MM_FALSE;
-    }
-    bit = block_index % 32u;
-    val = mpcbb[bank].regs[(MPCBB_SECCFGR_OFFSET / 4u) + word];
-    sec = ((val >> bit) & 1u) != 0u;
-    if ((mpcbb[bank].regs[MPCBB_CR_OFFSET / 4u] & MPCBB_CR_INVSECSTATE) != 0u) {
-        sec = !sec;
-    }
-    return sec;
-}
-
-mm_bool stm32h5_mpcbb_any_nonsecure(void)
-{
-    mm_u32 bank;
-    mm_u32 word;
-    if (V == 0) {
-        return MM_FALSE;
-    }
-    for (bank = 0; bank < V->mpcbb_count; ++bank) {
-        mm_u32 all_secure = (mpcbb[bank].regs[MPCBB_CR_OFFSET / 4u] & MPCBB_CR_INVSECSTATE) != 0u ?
-                            0u : 0xFFFFFFFFu;
-        for (word = 0; word < mpcbb_words[bank]; ++word) {
-            if (mpcbb[bank].regs[(MPCBB_SECCFGR_OFFSET / 4u) + word] != all_secure) {
-                return MM_TRUE;
-            }
-        }
-    }
-    return MM_FALSE;
-}
-
 void stm32h5_sram2_erase(void)
 {
     struct mm_memmap *map = flash_ctl.map;
@@ -1013,6 +927,9 @@ void stm32h5_sram2_erase(void)
 
 enum mm_sec_state stm32h5_access_sec(mm_u32 addr)
 {
+    if (mm_memmap_unfiltered()) {
+        return MM_SECURE;
+    }
     if (mmio_active_sec() == MM_NONSECURE) {
         return MM_NONSECURE;
     }
@@ -1280,38 +1197,6 @@ static mm_bool rng_clock_on_any(void)
      * non-secure RCC views both act on the same clock, so honor the
      * enable written through either alias. */
     return rng_clock_enabled(&rcc) || rng_clock_enabled(rcc_sec);
-}
-
-static mm_bool rng_requires_secure(const struct simple_blk *tzsc)
-{
-    /* GTZC1_TZSC_SECCFGR3 offset 0x18, RNGSEC bit18 */
-    mm_u32 seccfgr3 = tzsc->regs[TZSC_SECCFGR3_OFFSET / 4u];
-    return ((seccfgr3 >> TZSC_RNGSEC_BIT) & 1u) != 0u;
-}
-
-static mm_bool tzsc_requires_secure(const struct simple_blk *tzsc, mm_u32 bit)
-{
-    mm_u32 seccfgr3;
-    if (bit >= 32u) {
-        return MM_FALSE;
-    }
-    seccfgr3 = tzsc->regs[TZSC_SECCFGR3_OFFSET / 4u];
-    return ((seccfgr3 >> bit) & 1u) != 0u;
-}
-
-static mm_bool hash_requires_secure(const struct simple_blk *tzsc)
-{
-    return tzsc_requires_secure(tzsc, TZSC_HASHSEC_BIT);
-}
-
-static mm_bool aes_requires_secure(const struct simple_blk *tzsc, mm_bool is_saes)
-{
-    return tzsc_requires_secure(tzsc, is_saes ? TZSC_SAESSEC_BIT : TZSC_AESSEC_BIT);
-}
-
-static mm_bool pka_requires_secure(const struct simple_blk *tzsc)
-{
-    return tzsc_requires_secure(tzsc, TZSC_PKASEC_BIT);
 }
 
 static void rng_fill(struct rng_state *r)
@@ -2266,7 +2151,7 @@ static mm_bool simple_blk_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, m
 {
     struct simple_blk *b = (struct simple_blk *)opaque;
     if (value_out == 0 || size_bytes == 0 || size_bytes > 4) return MM_FALSE;
-    if ((offset + size_bytes) > GTZC_BLK_SIZE) return MM_FALSE;
+    if ((offset + size_bytes) > SIMPLE_BLK_SIZE) return MM_FALSE;
     memcpy(value_out, (mm_u8 *)b->regs + offset, size_bytes);
     return MM_TRUE;
 }
@@ -2275,7 +2160,7 @@ static mm_bool simple_blk_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, 
 {
     struct simple_blk *b = (struct simple_blk *)opaque;
     if (size_bytes == 0 || size_bytes > 4) return MM_FALSE;
-    if ((offset + size_bytes) > GTZC_BLK_SIZE) return MM_FALSE;
+    if ((offset + size_bytes) > SIMPLE_BLK_SIZE) return MM_FALSE;
     memcpy((mm_u8 *)b->regs + offset, &value, size_bytes);
     return MM_TRUE;
 }
@@ -2286,36 +2171,6 @@ static mm_bool dbgmcu_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u
     if (!simple_blk_write(opaque, offset, size_bytes, value)) return MM_FALSE;
     b->regs[DBGMCU_IDCODE_OFFSET / 4u] = dbgmcu_idcode;
     return MM_TRUE;
-}
-
-static mm_bool mpcbb_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 *value_out)
-{
-    struct mpcbb_state *b = (struct mpcbb_state *)opaque;
-    if (value_out == 0 || size_bytes == 0 || size_bytes > 4) return MM_FALSE;
-    if ((offset + size_bytes) > MPCBB_SIZE) return MM_FALSE;
-    memcpy(value_out, (mm_u8 *)b->regs + offset, size_bytes);
-    return MM_TRUE;
-}
-
-static mm_bool mpcbb_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 value)
-{
-    struct mpcbb_state *b = (struct mpcbb_state *)opaque;
-    if (size_bytes == 0 || size_bytes > 4) return MM_FALSE;
-    if ((offset + size_bytes) > MPCBB_SIZE) return MM_FALSE;
-    memcpy((mm_u8 *)b->regs + offset, &value, size_bytes);
-    return MM_TRUE;
-}
-
-static void mpcbb_init_defaults(void)
-{
-    mm_u32 bank;
-    for (bank = 0; bank < V->mpcbb_count; ++bank) {
-        mm_u32 word;
-        memset(&mpcbb[bank], 0, sizeof(mpcbb[bank]));
-        for (word = 0; word < mpcbb_words[bank]; ++word) {
-            mpcbb[bank].regs[(MPCBB_SECCFGR_OFFSET / 4u) + word] = 0xFFFFFFFFu;
-        }
-    }
 }
 
 /* An option byte change (OPTSTRT): the _PRG registers become the option bytes
@@ -2510,17 +2365,11 @@ static mm_bool flash_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u3
 
 static mm_bool rng_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 *value_out)
 {
-    struct rng_state *r = ((struct rng_state *)((void **)opaque)[0]);
-    mm_bool secure_alias = ((void **)opaque)[1] != 0;
-    struct simple_blk *tzsc = (struct simple_blk *)((void **)opaque)[3];
+    struct rng_state *r = (struct rng_state *)opaque;
 
     if (value_out == 0 || size_bytes == 0 || size_bytes > 4) return MM_FALSE;
     if ((offset + size_bytes) > RNG_SIZE) return MM_FALSE;
 
-    if (!secure_alias && rng_requires_secure(tzsc)) {
-        *value_out = 0;
-        return MM_TRUE;
-    }
     if (!rng_clock_on_any()) {
         *value_out = 0;
         return MM_TRUE;
@@ -2549,16 +2398,11 @@ static mm_bool rng_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 *
 
 static mm_bool rng_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 value)
 {
-    struct rng_state *r = ((struct rng_state *)((void **)opaque)[0]);
-    mm_bool secure_alias = ((void **)opaque)[1] != 0;
-    struct simple_blk *tzsc = (struct simple_blk *)((void **)opaque)[3];
+    struct rng_state *r = (struct rng_state *)opaque;
 
     if (size_bytes == 0 || size_bytes > 4) return MM_FALSE;
     if ((offset + size_bytes) > RNG_SIZE) return MM_FALSE;
 
-    if (!secure_alias && rng_requires_secure(tzsc)) {
-        return MM_TRUE;
-    }
     if (!rng_clock_on_any()) {
         return MM_TRUE;
     }
@@ -2799,6 +2643,7 @@ void stm32h5_exti_set_nvic(struct mm_nvic *nvic)
 {
     g_exti_nvic = nvic;
     g_wdg_nvic = nvic;
+    stm32h5_gtzc_set_nvic(nvic);
 }
 
 mm_bool stm32h5_iwdg_running(void)
@@ -2830,6 +2675,9 @@ mm_u64 stm32h5_watchdog_cycles_until_event(void)
 {
     mm_u64 best = (mm_u64)-1;
 
+    if (stm32h5_gtzc_irq_due()) {
+        return 1u;
+    }
     if (wwdg_counting() && wwdg.counter > 0x3Fu) {
         mm_bool warns = wwdg.counter > 0x40u && (wwdg.regs[WWDG_CFR / 4u] & (1u << 9)) != 0u;
         mm_u64 t = (mm_u64)(wwdg.counter - (warns ? 0x40u : 0x3Fu)) * wwdg_cycles_per_tick();
@@ -2845,6 +2693,7 @@ mm_u64 stm32h5_watchdog_cycles_until_event(void)
 
 void stm32h5_watchdog_tick(mm_u64 cycles)
 {
+    stm32h5_gtzc_tick();
     if (wwdg_counting()) {
         mm_u64 step = wwdg_cycles_per_tick();
         wwdg.accum += cycles;
@@ -2953,13 +2802,10 @@ static mm_bool stm32h5_register_mmio_impl(struct mmio_bus *bus)
     mm_u32 secwm_saved[2];
     size_t gi;
 
+    memset(&reg, 0, sizeof(reg));
     memset(&rcc, 0, sizeof(rcc));
     memset(&rcc_s, 0, sizeof(rcc_s));
     memset(&pwr, 0, sizeof(pwr));
-    memset(&tzsc_s, 0, sizeof(tzsc_s));
-    memset(&tzsc_ns, 0, sizeof(tzsc_ns));
-    memset(&tzic_s, 0, sizeof(tzic_s));
-    memset(&tzic_ns, 0, sizeof(tzic_ns));
     memset(&bsec, 0, sizeof(bsec));
     memset(&rng, 0, sizeof(rng));
     memset(&hash_accel, 0, sizeof(hash_accel));
@@ -2986,7 +2832,7 @@ static mm_bool stm32h5_register_mmio_impl(struct mmio_bus *bus)
     if (secwm_valid) {
         flash_secwm_restore(&flash_ctl, secwm_saved);
     }
-    mpcbb_init_defaults();
+    stm32h5_gtzc_reset(V);
     for (gi = 0; gi < (size_t)V->gpio_count; ++gi) {
         stm32_gpio_reset(&gpio[gi], (int)gi);
     }
@@ -3002,55 +2848,39 @@ static mm_bool stm32h5_register_mmio_impl(struct mmio_bus *bus)
     hash_ctx[0].state = &hash_accel;
     hash_ctx[0].secure_alias = MM_FALSE;
     hash_ctx[0].rcc = &rcc;
-    hash_ctx[0].tzsc = &tzsc_s;
     hash_ctx[0].clock_enabled = hash_clock_enabled;
-    hash_ctx[0].requires_secure = hash_requires_secure;
     hash_ctx[1].state = &hash_accel;
     hash_ctx[1].secure_alias = MM_TRUE;
     hash_ctx[1].rcc = &rcc;
-    hash_ctx[1].tzsc = &tzsc_s;
     hash_ctx[1].clock_enabled = hash_clock_enabled;
-    hash_ctx[1].requires_secure = hash_requires_secure;
     aes_ctx[0].state = &aes_accel;
     aes_ctx[0].secure_alias = MM_FALSE;
     aes_ctx[0].rcc = &rcc;
-    aes_ctx[0].tzsc = &tzsc_s;
     aes_ctx[0].is_saes = MM_FALSE;
     aes_ctx[0].clock_enabled = aes_clock_enabled;
-    aes_ctx[0].requires_secure = aes_requires_secure;
     aes_ctx[1].state = &aes_accel;
     aes_ctx[1].secure_alias = MM_TRUE;
     aes_ctx[1].rcc = &rcc;
-    aes_ctx[1].tzsc = &tzsc_s;
     aes_ctx[1].is_saes = MM_FALSE;
     aes_ctx[1].clock_enabled = aes_clock_enabled;
-    aes_ctx[1].requires_secure = aes_requires_secure;
     pka_ctx[0].state = &pka_accel;
     pka_ctx[0].secure_alias = MM_FALSE;
     pka_ctx[0].rcc = &rcc;
-    pka_ctx[0].tzsc = &tzsc_s;
     pka_ctx[0].clock_enabled = pka_clock_enabled;
-    pka_ctx[0].requires_secure = pka_requires_secure;
     pka_ctx[1].state = &pka_accel;
     pka_ctx[1].secure_alias = MM_TRUE;
     pka_ctx[1].rcc = &rcc;
-    pka_ctx[1].tzsc = &tzsc_s;
     pka_ctx[1].clock_enabled = pka_clock_enabled;
-    pka_ctx[1].requires_secure = pka_requires_secure;
     saes_ctx[0].state = &saes_accel;
     saes_ctx[0].secure_alias = MM_FALSE;
     saes_ctx[0].rcc = &rcc;
-    saes_ctx[0].tzsc = &tzsc_s;
     saes_ctx[0].is_saes = MM_TRUE;
     saes_ctx[0].clock_enabled = aes_clock_enabled;
-    saes_ctx[0].requires_secure = aes_requires_secure;
     saes_ctx[1].state = &saes_accel;
     saes_ctx[1].secure_alias = MM_TRUE;
     saes_ctx[1].rcc = &rcc;
-    saes_ctx[1].tzsc = &tzsc_s;
     saes_ctx[1].is_saes = MM_TRUE;
     saes_ctx[1].clock_enabled = aes_clock_enabled;
-    saes_ctx[1].requires_secure = aes_requires_secure;
     rng.regs[RNG_CR_OFFSET / 4] = V->rng_cr_reset;
     rng.regs[RNG_HTCR_OFFSET / 4] = 0x000072acu;
     if (V->rng_has_htcr123) {
@@ -3174,30 +3004,6 @@ static mm_bool stm32h5_register_mmio_impl(struct mmio_bus *bus)
     reg.base = UID_BASE_S;
     if (!mmio_bus_register_region(bus, &reg)) return MM_FALSE;
 
-    /* GTZC TZSC secure */
-    reg.base = GTZC_TZSC_S_BASE;
-    reg.size = GTZC_TZSC_SIZE;
-    reg.opaque = &tzsc_s;
-    reg.read = simple_blk_read;
-    reg.write = simple_blk_write;
-    if (!mmio_bus_register_region(bus, &reg)) return MM_FALSE;
-
-    /* GTZC TZSC non-secure alias */
-    reg.base = GTZC_TZSC_NS_BASE;
-    reg.opaque = &tzsc_ns;
-    if (!mmio_bus_register_region(bus, &reg)) return MM_FALSE;
-
-    /* GTZC TZIC secure */
-    reg.base = GTZC_TZIC_S_BASE;
-    reg.size = GTZC_TZIC_SIZE;
-    reg.opaque = &tzic_s;
-    if (!mmio_bus_register_region(bus, &reg)) return MM_FALSE;
-
-    /* GTZC TZIC non-secure alias */
-    reg.base = GTZC_TZIC_NS_BASE;
-    reg.opaque = &tzic_ns;
-    if (!mmio_bus_register_region(bus, &reg)) return MM_FALSE;
-
     /* ICACHE (non-secure and secure aliases) */
     reg.base = ICACHE_BASE;
     reg.size = CACHE_SIZE;
@@ -3218,21 +3024,7 @@ static mm_bool stm32h5_register_mmio_impl(struct mmio_bus *bus)
     reg.base = DCACHE_SEC_BASE;
     if (!mmio_bus_register_region(bus, &reg)) return MM_FALSE;
 
-    /* MPCBB1..n (non-secure and secure aliases). The controllers are
-     * evenly spaced from MPCBB1_BASE, one per SRAM bank. */
-    reg.size = MPCBB_SIZE;
-    reg.read = mpcbb_read;
-    reg.write = mpcbb_write;
-    {
-        mm_u32 n;
-        for (n = 0; n < V->mpcbb_count; ++n) {
-            reg.opaque = &mpcbb[n];
-            reg.base = MPCBB1_BASE + (n * MPCBB_SIZE);
-            if (!mmio_bus_register_region(bus, &reg)) return MM_FALSE;
-            reg.base = MPCBB1_SEC_BASE + (n * MPCBB_SIZE);
-            if (!mmio_bus_register_region(bus, &reg)) return MM_FALSE;
-        }
-    }
+    if (!stm32h5_gtzc_register_mmio(bus)) return MM_FALSE;
 
     /* AES (non-secure and secure aliases) */
     reg.base = AES_BASE;
@@ -3297,21 +3089,11 @@ static mm_bool stm32h5_register_mmio_impl(struct mmio_bus *bus)
     /* RNG (non-secure and secure aliases) */
     reg.base = RNG_BASE;
     reg.size = RNG_SIZE;
-    rng_ctx[0][0] = &rng;
-    rng_ctx[0][1] = (void *)0;
-    rng_ctx[0][2] = &rcc;
-    rng_ctx[0][3] = &tzsc_s;
-    reg.opaque = rng_ctx[0];
+    reg.opaque = &rng;
     reg.read = rng_read;
     reg.write = rng_write;
     if (!mmio_bus_register_region(bus, &reg)) return MM_FALSE;
-
     reg.base = RNG_SEC_BASE;
-    rng_ctx[1][0] = &rng;
-    rng_ctx[1][1] = (void *)1;
-    rng_ctx[1][2] = rcc_sec;
-    rng_ctx[1][3] = &tzsc_s;
-    reg.opaque = rng_ctx[1];
     if (!mmio_bus_register_region(bus, &reg)) return MM_FALSE;
 
     /* EXTI (non-secure and secure aliases) */

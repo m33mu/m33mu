@@ -31,6 +31,7 @@
 
 static enum mm_sec_state g_mmio_active_sec = MM_SECURE;
 static mm_bool g_mmio_peek_mode = MM_FALSE;
+static mm_u32 g_mmio_active_addr = 0;
 
 #define MMIO_CACHE_PAGE_SHIFT 12u
 #define MMIO_CACHE_PAGE_MASK  0xffu
@@ -111,6 +112,11 @@ void mmio_set_active_sec(enum mm_sec_state sec)
 enum mm_sec_state mmio_active_sec(void)
 {
     return g_mmio_active_sec;
+}
+
+mm_u32 mmio_active_addr(void)
+{
+    return g_mmio_active_addr;
 }
 
 void mmio_set_peek_mode(mm_bool enabled)
@@ -245,6 +251,8 @@ mm_bool mmio_bus_read(const struct mmio_bus *bus, mm_u32 addr, mm_u32 size_bytes
 {
     const struct mmio_region *region;
     mm_u32 offset;
+    mm_u32 prev_addr = g_mmio_active_addr;
+    mm_bool ok;
 
     region = mmio_bus_find(bus, addr);
     if (region == 0 || region->read == 0) {
@@ -252,13 +260,18 @@ mm_bool mmio_bus_read(const struct mmio_bus *bus, mm_u32 addr, mm_u32 size_bytes
     }
 
     offset = addr - region->base;
-    return region->read(region->opaque, offset, size_bytes, value_out);
+    g_mmio_active_addr = addr;
+    ok = region->read(region->opaque, offset, size_bytes, value_out);
+    g_mmio_active_addr = prev_addr;
+    return ok;
 }
 
 mm_bool mmio_bus_write(const struct mmio_bus *bus, mm_u32 addr, mm_u32 size_bytes, mm_u32 value)
 {
     const struct mmio_region *region;
     mm_u32 offset;
+    mm_u32 prev_addr = g_mmio_active_addr;
+    mm_bool ok;
 
     region = mmio_bus_find(bus, addr);
     if (region == 0 || region->write == 0) {
@@ -266,13 +279,17 @@ mm_bool mmio_bus_write(const struct mmio_bus *bus, mm_u32 addr, mm_u32 size_byte
     }
 
     offset = addr - region->base;
-    return region->write(region->opaque, offset, size_bytes, value);
+    g_mmio_active_addr = addr;
+    ok = region->write(region->opaque, offset, size_bytes, value);
+    g_mmio_active_addr = prev_addr;
+    return ok;
 }
 
 mmio_peek_result_t mmio_bus_peek(const struct mmio_bus *bus, mm_u32 addr, mm_u32 size_bytes, void *dst)
 {
     const struct mmio_region *region;
     mm_u32 offset;
+    mm_u32 prev_addr = g_mmio_active_addr;
 
     if (bus == 0 || bus->regions == 0 || bus->region_capacity == 0 ||
         bus->region_count > bus->region_capacity || !bus->has_step_hooks) {
@@ -286,17 +303,24 @@ mmio_peek_result_t mmio_bus_peek(const struct mmio_bus *bus, mm_u32 addr, mm_u32
     if (region->magic == MMIO_REGION_MAGIC &&
         (region->flags & MMIO_REGION_F_EXT) != 0u &&
         region->peek != 0) {
-        return region->peek(region->opaque, offset, size_bytes, dst);
+        mmio_peek_result_t res;
+        g_mmio_active_addr = addr;
+        res = region->peek(region->opaque, offset, size_bytes, dst);
+        g_mmio_active_addr = prev_addr;
+        return res;
     }
     if (region->read != 0 && dst != 0 && (size_bytes == 1u || size_bytes == 2u || size_bytes == 4u)) {
         mm_u32 val = 0;
         mm_bool prev = g_mmio_peek_mode;
+        mm_bool ok;
         mmio_set_peek_mode(MM_TRUE);
-        if (!region->read(region->opaque, offset, size_bytes, &val)) {
-            mmio_set_peek_mode(prev);
+        g_mmio_active_addr = addr;
+        ok = region->read(region->opaque, offset, size_bytes, &val);
+        g_mmio_active_addr = prev_addr;
+        mmio_set_peek_mode(prev);
+        if (!ok) {
             return MMIO_PEEK_UNSUPPORTED;
         }
-        mmio_set_peek_mode(prev);
         if (size_bytes == 1u) {
             ((mm_u8 *)dst)[0] = (mm_u8)(val & 0xffu);
         } else if (size_bytes == 2u) {

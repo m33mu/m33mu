@@ -98,5 +98,7 @@ void mmio_bus_end_step(const struct mmio_bus *bus, const struct mm_undo_sink *si
 /* Current security state of the in-flight MMIO access (set by memmap.c). */
 void mmio_set_active_sec(enum mm_sec_state sec);
 enum mm_sec_state mmio_active_sec(void);
+/* Bus address of the in-flight MMIO access (set by the bus). */
+mm_u32 mmio_active_addr(void);
 
 #endif /* M33MU_MMIO_H */

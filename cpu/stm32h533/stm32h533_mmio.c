@@ -32,8 +32,12 @@
 #include "stm32h533/stm32h533_timers.h"
 #include "stm32h5_mmio.h"
 
-/* SECCFGR words per MPCBB bank, one word per 32 blocks of 512 bytes. */
-static const mm_u32 g_mpcbb_words[] = { 32u, 32u, 32u };
+/* SECCFGR words per MPCBB bank, one word per 32 blocks of 512 bytes, so
+ * one word per 16 KB: SRAM1..3 are 128/80/64 KB. */
+static const mm_u32 g_mpcbb_words[] = { 8u, 5u, 4u };
+
+/* GTZC_CFGR1..4 bits in stm32h533xx.h. */
+static const mm_u32 g_gtzc_events[] = { 0xC33FFE7Fu, 0x16089F07u, 0x05BFF106u, 0x3F1F0FDFu };
 
 /* TIM2..TIM5 channel pins, DS14539 Rev 3 Table 15 (alternate functions AF0 to AF7). */
 static const struct stm32h5_tim_pin g_tim_pins[] = {
@@ -80,6 +84,7 @@ static const struct stm32h5_mmio_variant g_variant = {
 
     3u,          /* mpcbb_count: SRAM1..3 */
     g_mpcbb_words,
+    g_gtzc_events,
 
     8,           /* gpio_count: GPIOA..H */
     3u,          /* i2c_count: no I2C4 on this part */

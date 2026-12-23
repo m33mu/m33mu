@@ -39,7 +39,7 @@
 #define TAMP(o)       (0x54007C00u + (o))
 #define BKP(n)        (0x54007D00u + 4u * (n))
 #define SRAM          0x50036400u
-#define MPCBB1_SEC0   0x50032D00u
+#define TZIC_SR4      0x5003281Cu
 #define MPCWM4_CFG    0x50032470u
 #define MPCWM4_AR     0x50032474u
 #define IWDG_KR       0x50003000u
@@ -343,12 +343,6 @@ static void arm_alarm(mm_u32 alrmar)
     wr(RTC_ALRMAR, alrmar);
     wr(RTC_ALRMASSR, 0u);
     set_bits(RTC_CR, ALRAE | ALRAIE);
-}
-
-/* Firmware that uses TrustZone gives some SRAM to the Non-secure side. */
-static void open_ns_sram(void)
-{
-    wr(MPCBB1_SEC0, 0xFFFF0000u);
 }
 
 /* ---- Tests ---- */
@@ -715,10 +709,9 @@ static int test_sram_security(void)
     wr(SRAM + 0x40u, 0x40404040u);
     wr(SRAM + 0x5Cu, 0x5C5C5C5Cu);
     wr(SRAM + 0x60u, 0x60606060u);
-    CHECK(ns_rd(SRAM + 0x40u) == 0x40404040u);
-
-    open_ns_sram();
+    CHECK((rd(TZIC_SR4) & (1u << 20)) == 0u);
     CHECK(ns_rd(SRAM + 0x40u) == 0u);
+    CHECK((rd(TZIC_SR4) & (1u << 20)) != 0u);
     ns_wr(SRAM + 0x40u, 1u);
     CHECK(rd(SRAM + 0x40u) == 0x40404040u);
 
@@ -773,7 +766,6 @@ static int trustzone_off_checks(void)
     CHECK((ns_rd(RCC_BDCR) & (RTCEN | SEL_HSE)) == (RTCEN | SEL_LSE));
     ns_wr(RTC_SECCFGR, 1u);
     CHECK(ns_rd(RTC_SECCFGR) == 0u);
-    open_ns_sram();
     ns_wr(SRAM, 0x99u);
     CHECK(ns_rd(SRAM) == 0x99u);
     return 0;
@@ -1008,7 +1000,6 @@ static int test_peek(void)
 
     CHECK(start_at_noon());
     wr(SRAM, 0x04030201u);
-    open_ns_sram();
     mmio_set_active_sec(MM_NONSECURE);
     CHECK(mmio_bus_peek(&g_st.map.mmio, SRAM - NS_ALIAS, 4u, b) == MMIO_PEEK_OK);
     CHECK(b[0] == 1u && b[1] == 2u && b[2] == 3u && b[3] == 4u);

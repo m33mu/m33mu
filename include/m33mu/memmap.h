@@ -182,6 +182,8 @@ enum mm_access_mode mm_memmap_access_mode(void);
 mm_bool mm_memmap_events_enabled(void);
 /* MM_TRUE in Master and Debug mode. */
 mm_bool mm_memmap_unfiltered(void);
+/* Drop the translated code of a range, for example after its execute permission changed. */
+void mm_memmap_code_changed(struct mm_memmap *map, mm_u32 addr, mm_u32 size);
 void mm_memmap_set_code_cache(struct mm_memmap *map, struct mm_code_cache *cc);
 void mm_memmap_set_write_observer(struct mm_memmap *map, mm_write_observer fn, void *opaque);
 mm_bool mm_memmap_configure_flash(struct mm_memmap *map, const struct mm_target_cfg *cfg, const mm_u8 *backing, mm_bool secure_view);
