@@ -19,7 +19,7 @@
  *
  */
 
-/* The BusFault of a refused fetch. */
+/* The BusFault of a refused fetch, and the SecureFault of a refused state change. */
 
 #define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
@@ -238,10 +238,73 @@ static int test_hard_fault_spsel(void)
     return 0;
 }
 
+static enum mm_exec_status execute(mm_u32 insn, mm_u8 len)
+{
+    struct mm_gdb_stub gdb;
+    struct mm_execute_ctx ctx;
+    struct mm_fetch_result fetch;
+    struct mm_decoded dec;
+    mm_u8 it[3] = { 0u, 0u, 0u };
+    mm_bool done = MM_FALSE;
+
+    memset(&gdb, 0, sizeof(gdb));
+    memset(&ctx, 0, sizeof(ctx));
+    memset(&fetch, 0, sizeof(fetch));
+    fetch.pc_fetch = cpu.r[15] & ~1u;
+    fetch.insn = insn;
+    fetch.len = len;
+    dec = mm_decode_t32(&fetch);
+    cpu.r[15] = (fetch.pc_fetch + len) | 1u;
+    ctx.cpu = &cpu;
+    ctx.map = &map;
+    ctx.scs = &scs;
+    ctx.gdb = &gdb;
+    ctx.fetch = &fetch;
+    ctx.dec = &dec;
+    ctx.it_pattern = &it[0];
+    ctx.it_remaining = &it[1];
+    ctx.it_cond = &it[2];
+    ctx.done = &done;
+    ctx.raise_mem_fault = raise_mem_fault;
+    return mm_execute_decoded(&ctx);
+}
+
+static mm_u32 stacked_pc(void)
+{
+    mm_u32 v = 0u;
+
+    (void)mm_memmap_read(&map, MM_SECURE, cpu.msp_s + 24u, 4u, &v);
+    return v;
+}
+
+/* bxns r3 and blxns r3 to an address that the SAU calls Secure. */
+static int test_refused_state_change(void)
+{
+    static const mm_u32 insns[] = { 0x471Cu, 0x479Cu };
+    size_t i;
+
+    for (i = 0u; i < 2u; ++i) {
+        setup(MM_SECURE);
+        cpu.r[3] = 0x80u;
+        cpu.r[14] = 0x55u;
+        CHECK(execute(insns[i], 2u) == MM_EXEC_CONTINUE);
+        CHECK((cpu.xpsr & 0x1FFu) == MM_VECT_SECUREFAULT && cpu.sec_state == MM_SECURE);
+        CHECK(!scs.securefault_pending && scs.sau_sfsr != 0u && stacked_pc() == 0x40u);
+
+        setup(MM_SECURE);
+        scs.sau_ctrl = 3u;
+        cpu.r[3] = 0x80u;
+        CHECK(execute(insns[i], 2u) == MM_EXEC_OK);
+        CHECK(cpu.sec_state == MM_NONSECURE && cpu.mode == MM_THREAD && scs.sau_sfsr == 0u);
+    }
+    return 0;
+}
+
 int main(void)
 {
     static int (*const tests[])(void) = {
-        test_bus_fault_target, test_bus_fault_escalation, test_marker, test_hard_fault_spsel
+        test_bus_fault_target, test_bus_fault_escalation, test_marker, test_hard_fault_spsel,
+        test_refused_state_change
     };
     int failures = 0;
     size_t i;
