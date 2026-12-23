@@ -82,8 +82,8 @@ struct stm32h5_mmio_variant {
      * own. H533 models it that way; H563 and H5F4 keep two banks. */
     mm_bool rcc_secure_is_alias;
 
-    /* MM_TRUE when the part reports SAU attribution for TZSC-filtered
-     * peripherals through stm32h5_tz_attr_for_addr(). */
+    /* MM_TRUE when the part reports the attribution of the secure peripheral
+     * alias through stm32h5_tz_attr_for_addr(). */
     mm_bool has_tz_attr;
 
     /* GPDMA1/GPDMA2 channel count, and optional explicit per-channel IRQ

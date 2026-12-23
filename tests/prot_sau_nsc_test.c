@@ -21,10 +21,12 @@
 
 #include <stdio.h>
 #include <string.h>
+#include "m33mu/cpu_db.h"
 #include "m33mu/memmap.h"
 #include "m33mu/mem_prot.h"
 #include "m33mu/scs.h"
 #include "m33mu/nvic.h"
+#include "m33mu/target_hal.h"
 #include "stm32h563/stm32h563_mmio.h"
 #include "stm32h563/stm32h563_usart.h"
 
@@ -309,45 +311,52 @@ static int test_secure_data_read_can_access_ns_window_even_if_sau_disabled(void)
     return 0;
 }
 
+static enum mm_sec_state test_bus_attr(void *opaque, mm_u32 addr)
+{
+    return mm_prot_bus_attr_for_addr((const struct mm_prot_ctx *)opaque, addr);
+}
+
+/* The TZSC refuses the transaction (read 0, TZIC event), not the SAU. */
 static int test_stm32h563_tzsc_denies_ns_usart_when_secure(void)
 {
+    static struct mm_target_cfg cfg;
+    static struct mmio_region regions[96];
+    static struct mm_scs scs;
     struct mm_memmap map;
-    struct mmio_region regions[4];
-    struct mm_target_cfg cfg;
-    struct mm_scs scs;
+    struct mm_nvic nvic;
     struct mm_prot_ctx prot;
-    mm_u32 v = 0;
-    mm_u32 *tzsc;
+    mm_u32 v = 0u;
 
-    memset(&cfg, 0, sizeof(cfg));
-    cfg.tz_attr_for_addr = mm_stm32h563_tz_attr_for_addr;
-
+    if (!mm_cpu_lookup("stm32h563", &cfg)) return 1;
     mm_stm32h563_mmio_reset();
-    tzsc = mm_stm32h563_tzsc_regs();
-    if (tzsc == 0) return 1;
-    tzsc[0x10u / 4u] |= (1u << 14); /* USART3SEC */
+    mm_memmap_init(&map, regions, 96);
+    mm_nvic_init(&nvic);
+    if (!mm_target_register_mmio(&cfg, &map.mmio)) return 1;
+    mm_stm32h563_usart_init(&map.mmio, &nvic);
 
-    mm_memmap_init(&map, regions, 4);
     mm_scs_init(&scs, 0);
-    scs.sau_ctrl = 0x3u; /* ENABLE|ALLNS: SAU alone would allow the access. */
+    scs.sau_ctrl = 0x1u;
+    scs.sau_rbar[0] = 0x40000000u;
+    scs.sau_rlar[0] = 0x4FFFFFE0u | 0x1u;
 
     mm_prot_init(&prot, &scs, &cfg, 0);
     mm_memmap_set_interceptor(&map, mm_prot_interceptor, &prot);
+    mm_memmap_set_bus_attr(&map, test_bus_attr, &prot);
     mm_prot_add_region(&prot, 0x40000000u, 0x20000000u,
                        MM_PROT_PERM_READ | MM_PROT_PERM_WRITE, MM_SECURE);
     mm_prot_add_region(&prot, 0x40000000u, 0x20000000u,
                        MM_PROT_PERM_READ | MM_PROT_PERM_WRITE, MM_NONSECURE);
 
-    if (mm_memmap_read(&map, MM_NONSECURE, 0x4000481Cu, 4u, &v)) return 1;
-    if (!scs.securefault_pending) return 1;
-    if (scs.sau_sfar != 0x4000481Cu) return 1;
-    if ((scs.sau_sfsr & ((1u << 3) | (1u << 6))) != ((1u << 3) | (1u << 6))) return 1;
+    if (!mm_memmap_write(&map, MM_SECURE, 0x5000480Cu, 4u, 0x55u)) return 1; /* BRR */
+    if (!mm_memmap_write(&map, MM_SECURE, 0x50032410u, 4u, 1u << 14)) return 1; /* USART3SEC */
+    if (mm_prot_bus_attr_for_addr(&prot, 0x4000480Cu) != MM_NONSECURE) return 1;
+    if (!mm_memmap_read(&map, MM_NONSECURE, 0x4000480Cu, 4u, &v) || v != 0u) return 1;
+    if (scs.securefault_pending || scs.sau_sfsr != 0u) return 1;
+    if (!mm_memmap_read(&map, MM_SECURE, 0x50032810u, 4u, &v)) return 1; /* TZIC_SR1 */
+    if (v != (1u << 14)) return 1;
 
-    scs.securefault_pending = MM_FALSE;
-    scs.sau_sfsr = 0u;
-    scs.sau_sfar = 0u;
-    tzsc[0x10u / 4u] &= ~(1u << 14);
-    if (!mm_prot_interceptor(&prot, MM_ACCESS_WRITE, MM_NONSECURE, 0x40004800u, 4u)) return 1;
+    if (!mm_memmap_write(&map, MM_SECURE, 0x50032410u, 4u, 0u)) return 1;
+    if (!mm_memmap_read(&map, MM_NONSECURE, 0x4000480Cu, 4u, &v) || v != 0x55u) return 1;
     if (scs.securefault_pending) return 1;
     return 0;
 }

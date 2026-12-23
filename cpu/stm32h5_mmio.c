@@ -870,17 +870,10 @@ mm_u32 *stm32h5_pwr_regs(void)
     return pwr.regs;
 }
 
-static mm_bool tzsc_bit_is_secure(mm_u32 offset, mm_u32 bit)
-{
-    return ((stm32h5_tzsc_regs()[offset / 4u] >> bit) & 1u) != 0u;
-}
-
 mm_bool stm32h5_tz_attr_for_addr(mm_u32 addr,
                                       enum mm_sau_attr *attr_out,
                                       mm_u32 *region_out)
 {
-    mm_bool secure = MM_FALSE;
-
     if (attr_out == 0 || V == 0 || !V->has_tz_attr) {
         return MM_FALSE;
     }
@@ -892,19 +885,7 @@ mm_bool stm32h5_tz_attr_for_addr(mm_u32 addr,
         *attr_out = MM_SAU_SECURE;
         return MM_TRUE;
     }
-
-    if (addr >= 0x40013800u && addr < 0x40013C00u) {
-        secure = tzsc_bit_is_secure(0x14u, 11u); /* USART1SEC */
-    } else if (addr >= 0x40004400u && addr < 0x40004800u) {
-        secure = tzsc_bit_is_secure(0x10u, 13u); /* USART2SEC */
-    } else if (addr >= 0x40004800u && addr < 0x40004C00u) {
-        secure = tzsc_bit_is_secure(0x10u, 14u); /* USART3SEC */
-    } else {
-        return MM_FALSE;
-    }
-
-    *attr_out = secure ? MM_SAU_SECURE : MM_SAU_NONSECURE;
-    return MM_TRUE;
+    return MM_FALSE;
 }
 
 void stm32h5_sram2_erase(void)

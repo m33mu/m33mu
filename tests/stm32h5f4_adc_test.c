@@ -21,6 +21,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include "m33mu/memmap.h"
 #include "m33mu/mmio.h"
 #include "m33mu/nvic.h"
 #include "m33mu/cpu_db.h"
@@ -85,20 +86,20 @@ static const char *g_tmp_path = "/tmp/stm32h5f4_adc_test_fixture.sigc";
 
 static struct mm_target_cfg g_cfg;
 static struct mmio_region g_regions[512];
-static struct mmio_bus g_bus;
+static struct mm_memmap g_map;
 static struct mm_nvic g_nvic;
 
 static int setup(void)
 {
     if (!mm_cpu_lookup("stm32h5f4", &g_cfg)) return 1;
     mmio_set_active_sec(MM_SECURE);
-    mmio_bus_init(&g_bus, g_regions, sizeof(g_regions) / sizeof(g_regions[0]));
-    mmio_bus_enable_step_hooks(&g_bus);
+    mm_memmap_init(&g_map, g_regions, sizeof(g_regions) / sizeof(g_regions[0]));
+    mmio_bus_enable_step_hooks(&g_map.mmio);
     mm_stm32h5f4_mmio_reset();
-    if (!mm_stm32h5f4_register_mmio(&g_bus)) return 1;
+    if (!mm_stm32h5f4_register_mmio(&g_map.mmio)) return 1;
     mm_nvic_init(&g_nvic);
     mm_timer_reset(&g_cfg);
-    mm_timer_init(&g_cfg, &g_bus, &g_nvic);
+    mm_timer_init(&g_cfg, &g_map.mmio, &g_nvic);
     return 0;
 }
 
@@ -114,13 +115,13 @@ static mm_u64 next(void)
 
 static void wr(mm_u32 addr, mm_u32 v)
 {
-    (void)mmio_bus_write(&g_bus, addr, 4, v);
+    (void)mm_memmap_write(&g_map, mmio_active_sec(), addr, 4, v);
 }
 
 static mm_u32 rd(mm_u32 addr)
 {
     mm_u32 v = 0xDEADBEEFu;
-    if (!mmio_bus_read(&g_bus, addr, 4, &v)) return 0xDEADBEEFu;
+    if (!mm_memmap_read(&g_map, mmio_active_sec(), addr, 4, &v)) return 0xDEADBEEFu;
     return v;
 }
 
@@ -277,7 +278,7 @@ static int test_tzsc_secure_only(void)
     if (rd(ADC1 + SMPR1) != 0u || rd(ADC1 + CR) != 0u) goto out;
     wr(ADC1 + SMPR1, 0x6u);
     wr(ADC_COMMON + CCR, 3u << 16);
-    if (mmio_bus_peek(&g_bus, ADC1 + SMPR1, 4, buf) != MMIO_PEEK_OK || buf[0] != 0x5u) goto out;
+    if (mmio_bus_peek(&g_map.mmio, ADC1 + SMPR1, 4, buf) != MMIO_PEEK_OK || buf[0] != 0x5u) goto out;
     mmio_set_active_sec(MM_SECURE);
     if (rd(ADC1 + SMPR1) != 0x5u || rd(ADC_COMMON + CCR) != 0u) goto out;
     wr(TZSC_SECCFGR3, 0u);
@@ -462,7 +463,7 @@ static int test_adc3_tzsc(void)
     mmio_set_active_sec(MM_NONSECURE);
     if (rd(ADC3 + SMPR1) != 0u || rd(ADC3 + CR) != 0u) goto out;
     wr(ADC3 + SMPR1, 0x6u);
-    if (mmio_bus_peek(&g_bus, ADC3 + SMPR1, 4, buf) != MMIO_PEEK_OK || buf[0] != 0x5u) goto out;
+    if (mmio_bus_peek(&g_map.mmio, ADC3 + SMPR1, 4, buf) != MMIO_PEEK_OK || buf[0] != 0x5u) goto out;
     if (rd(ADC1 + SMPR1) != 0x3u) goto out;
     mmio_set_active_sec(MM_SECURE);
     if (rd(ADC3 + SMPR1) != 0x5u) goto out;
@@ -652,7 +653,7 @@ static int test_snapshot_two_blocks(void)
     tk(10);
     if (next() != 2670u) goto out;
     mm_snapshot_writer_init(&w, buf, (mm_u32)sizeof(buf));
-    if (!mmio_bus_save(&g_bus, &w)) goto out;
+    if (!mmio_bus_save(&g_map.mmio, &w)) goto out;
 
     wr(ADC1 + SMPR1, 0u);
     wr(ADC2 + SMPR1, 0u);
@@ -661,7 +662,7 @@ static int test_snapshot_two_blocks(void)
     if ((rd(ADC3 + CR) & ADCAL) != 0u || next() != NO_EVENT) goto out;
 
     mm_snapshot_reader_init(&r, buf, mm_snapshot_bytes_used(&w));
-    if (!mmio_bus_load(&g_bus, &r)) goto out;
+    if (!mmio_bus_load(&g_map.mmio, &r)) goto out;
     if (rd(ADC1 + SMPR1) != 0x11u || rd(ADC2 + SMPR1) != 0x22u || rd(ADC3 + SMPR1) != 0x33u) goto out;
     if ((rd(ADC3 + CR) & ADCAL) == 0u || next() != 2670u) goto out;
     tk(2670);

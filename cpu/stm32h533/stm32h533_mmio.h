@@ -37,7 +37,6 @@ void mm_stm32h533_flash_bind(struct mm_memmap *map,
 void mm_stm32h533_otp_init(const char *target_name);
 mm_u64 mm_stm32h533_cpu_hz(void);
 mm_u32 *mm_stm32h533_rcc_regs(void);
-mm_u32 *mm_stm32h533_tzsc_regs(void);
 void mm_stm32h533_rng_set_nvic(struct mm_nvic *nvic);
 void mm_stm32h533_exti_set_nvic(struct mm_nvic *nvic);
 void mm_stm32h533_gpdma_set_nvic(struct mm_nvic *nvic);

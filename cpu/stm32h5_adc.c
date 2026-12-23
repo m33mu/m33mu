@@ -27,9 +27,6 @@
 #define RCC_AHB2ENR_ADC3EN (1u << 24)
 #define RCC_CCIPR5         0xE8u
 #define RCC_CCIPR5_ADCDACSEL 0x7u
-#define TZSC_SECCFGR3      0x18u
-#define TZSC_ADC12SEC      (1u << 14)
-#define TZSC_ADC3SEC       (1u << 6)
 #define GPIO_MODE_ANALOG   3u
 #define ADC3_SEED_SALT     0xAD3ull
 
@@ -58,14 +55,9 @@ static const struct stm32_adc_input g_adc3_in[STM32_ADC_NUM_CHANNELS] = {
     IN_INT, IN_INT, IN_INT, IN_INT
 };
 
-/* RCC enable and TZSC secure bit of one ADC block. */
-struct adc_gate {
-    mm_u32 clk_en;
-    mm_u32 tz_sec;
-};
-
-static const struct adc_gate g_gate12 = { RCC_AHB2ENR_ADCEN, TZSC_ADC12SEC };
-static const struct adc_gate g_gate3 = { RCC_AHB2ENR_ADC3EN, TZSC_ADC3SEC };
+/* RCC enable bit of each ADC block. */
+static const mm_u32 g_clk_en12 = RCC_AHB2ENR_ADCEN;
+static const mm_u32 g_clk_en3 = RCC_AHB2ENR_ADC3EN;
 
 static struct stm32_adc_state g_adc;
 static struct stm32_adc_state g_adc3;
@@ -98,7 +90,7 @@ static mm_bool adc_clock_enabled(void *ctx, mm_u32 inst)
     mm_u32 ahb2enr = stm32h5_rcc_regs()[RCC_AHB2ENR / 4u] |
                      stm32h5_rcc_secure_regs()[RCC_AHB2ENR / 4u];
     (void)inst;
-    return (ahb2enr & ((const struct adc_gate *)ctx)->clk_en) != 0u ? MM_TRUE : MM_FALSE;
+    return (ahb2enr & *(const mm_u32 *)ctx) != 0u ? MM_TRUE : MM_FALSE;
 }
 
 static mm_bool adc_pin_is_analog(void *ctx, int bank, int pin)
@@ -111,17 +103,6 @@ static mm_u64 adc_hclk_hz(void *ctx)
 {
     (void)ctx;
     return stm32h5_cpu_hz();
-}
-
-static mm_bool adc_access_allowed(void *ctx)
-{
-    const mm_u32 *tz = stm32h5_tzsc_regs();
-    mm_u32 sec = ((const struct adc_gate *)ctx)->tz_sec;
-    if (tz != 0 && (tz[TZSC_SECCFGR3 / 4u] & sec) != 0u &&
-        mmio_active_sec() == MM_NONSECURE) {
-        return MM_FALSE;
-    }
-    return MM_TRUE;
 }
 
 /* CKMODE = 00 is modelled only for ADCDACSEL = 000 (rcc_hclk, RM0517/RM0481 RCC_CCIPR5).
@@ -139,12 +120,12 @@ static const struct stm32_adc_soc g_soc = {
     2u,
     { 37, 69 },
     { g_adc1_in, g_adc2_in },
-    (void *)&g_gate12,
+    (void *)&g_clk_en12,
     adc_clock_enabled,
     adc_pin_is_analog,
     adc_hclk_hz,
     0,
-    adc_access_allowed,
+    0,
     adc_kernel_is_hclk,
     "ADC12",
     { 0, 1 },
@@ -157,12 +138,12 @@ static const struct stm32_adc_soc g_soc3 = {
     1u,
     { 149, -1 },
     { g_adc3_in, 0 },
-    (void *)&g_gate3,
+    (void *)&g_clk_en3,
     adc_clock_enabled,
     adc_pin_is_analog,
     adc_hclk_hz,
     0,
-    adc_access_allowed,
+    0,
     adc_kernel_is_hclk,
     "ADC3",
     { 142, -1 },

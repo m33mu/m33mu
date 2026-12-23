@@ -39,7 +39,6 @@ void mm_stm32h563_otp_init(const char *target_name);
 mm_u64 mm_stm32h563_cpu_hz(void);
 mm_u32 *mm_stm32h563_rcc_regs(void);
 mm_u32 *mm_stm32h563_rcc_secure_regs(void);
-mm_u32 *mm_stm32h563_tzsc_regs(void);
 mm_bool mm_stm32h563_tz_attr_for_addr(mm_u32 addr,
                                       enum mm_sau_attr *attr_out,
                                       mm_u32 *region_out);

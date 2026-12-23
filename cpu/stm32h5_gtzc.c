@@ -491,6 +491,43 @@ struct tzsc_block {
 
 /* The peripherals behind TZSC. Their models do not check the access. */
 static const struct tzsc_block g_tzsc_blocks[] = {
+    { 0x40000000u, 0x400u, STM32H5_GTZC_EVENT(1, 0) },      /* TIM2 */
+    { 0x40000400u, 0x400u, STM32H5_GTZC_EVENT(1, 1) },      /* TIM3 */
+    { 0x40000800u, 0x400u, STM32H5_GTZC_EVENT(1, 2) },      /* TIM4 */
+    { 0x40000C00u, 0x400u, STM32H5_GTZC_EVENT(1, 3) },      /* TIM5 */
+    { 0x40002C00u, 0x400u, STM32H5_GTZC_EVENT(1, 9) },      /* WWDG */
+    { 0x40003000u, 0x400u, STM32H5_GTZC_EVENT(1, 10) },     /* IWDG */
+    { 0x40003800u, 0x400u, STM32H5_GTZC_EVENT(1, 11) },     /* SPI2 */
+    { 0x40003C00u, 0x400u, STM32H5_GTZC_EVENT(1, 12) },     /* SPI3 */
+    { 0x40004400u, 0x400u, STM32H5_GTZC_EVENT(1, 13) },     /* USART2 */
+    { 0x40004800u, 0x400u, STM32H5_GTZC_EVENT(1, 14) },     /* USART3 */
+    { 0x40004C00u, 0x400u, STM32H5_GTZC_EVENT(1, 15) },     /* UART4 */
+    { 0x40005000u, 0x400u, STM32H5_GTZC_EVENT(1, 16) },     /* UART5 */
+    { 0x40005400u, 0x400u, STM32H5_GTZC_EVENT(1, 17) },     /* I2C1 */
+    { 0x40005800u, 0x400u, STM32H5_GTZC_EVENT(1, 18) },     /* I2C2 */
+    { 0x40006000u, 0x400u, STM32H5_GTZC_EVENT(1, 20) },     /* CRS */
+    { 0x40006400u, 0x400u, STM32H5_GTZC_EVENT(1, 21) },     /* USART6 */
+    { 0x40006800u, 0x400u, STM32H5_GTZC_EVENT(1, 22) },     /* USART10 */
+    { 0x40006C00u, 0x400u, STM32H5_GTZC_EVENT(1, 23) },     /* USART11 */
+    { 0x40007800u, 0x400u, STM32H5_GTZC_EVENT(1, 26) },     /* UART7 */
+    { 0x40007C00u, 0x400u, STM32H5_GTZC_EVENT(1, 27) },     /* UART8 */
+    { 0x40008000u, 0x400u, STM32H5_GTZC_EVENT(1, 28) },     /* UART9 */
+    { 0x40008400u, 0x400u, STM32H5_GTZC_EVENT(1, 29) },     /* UART12 */
+    { 0x4000DC00u, 0x400u, STM32H5_GTZC_EVENT(2, 2) },      /* UCPD1 */
+    { 0x40013000u, 0x400u, STM32H5_GTZC_EVENT(2, 9) },      /* SPI1 */
+    { 0x40013800u, 0x400u, STM32H5_GTZC_EVENT(2, 11) },     /* USART1 */
+    { 0x40014C00u, 0x400u, STM32H5_GTZC_EVENT(2, 15) },     /* SPI4 */
+    { 0x40015000u, 0x400u, STM32H5_GTZC_EVENT(2, 16) },     /* SPI6 */
+    { 0x40016000u, 0xC00u, STM32H5_GTZC_EVENT(2, 19) },     /* USB and its packet memory */
+    { 0x44002000u, 0x400u, STM32H5_GTZC_EVENT(2, 24) },     /* SPI5 */
+    { 0x44002400u, 0x400u, STM32H5_GTZC_EVENT(2, 25) },     /* LPUART1 */
+    { 0x44002800u, 0x400u, STM32H5_GTZC_EVENT(2, 26) },     /* I2C3 */
+    { 0x44002C00u, 0x400u, STM32H5_GTZC_EVENT(2, 27) },     /* I2C4 */
+    { 0x40028000u, 0x1400u, STM32H5_GTZC_EVENT(3, 11) },    /* Ethernet */
+    { 0x40030400u, 0x400u, STM32H5_GTZC_EVENT(3, 12) },     /* ICACHE */
+    { 0x40031400u, 0x400u, STM32H5_GTZC_EVENT(3, 13) },     /* DCACHE1 */
+    { 0x42028000u, 0x400u, STM32H5_GTZC_EVENT(3, 14) },     /* ADC1 and ADC2 */
+    { 0x4202D800u, 0x400u, STM32H5_GTZC_EVENT(3, 6) },      /* ADC3 */
     { 0x420C0000u, 0x400u, STM32H5_GTZC_EVENT(3, 16) },     /* AES */
     { 0x420C0400u, 0x400u, STM32H5_GTZC_EVENT(3, 17) },     /* HASH */
     { 0x420C0800u, 0x400u, STM32H5_GTZC_EVENT(3, 18) },     /* RNG */

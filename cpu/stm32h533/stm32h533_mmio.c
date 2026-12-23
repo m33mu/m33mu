@@ -144,11 +144,6 @@ mm_u32 *mm_stm32h533_rcc_regs(void)
     return stm32h5_rcc_regs();
 }
 
-mm_u32 *mm_stm32h533_tzsc_regs(void)
-{
-    return stm32h5_tzsc_regs();
-}
-
 void mm_stm32h533_rng_set_nvic(struct mm_nvic *nvic)
 {
     stm32h5_rng_set_nvic(nvic);

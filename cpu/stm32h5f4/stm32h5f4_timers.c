@@ -29,7 +29,7 @@ static struct stm32_timers_state g_timers;
 static const struct stm32_timer_soc g_soc = {
     0x9cu,
     mm_stm32h5f4_rcc_regs,
-    mm_stm32h5f4_tzsc_regs,
+    0,
     mm_stm32h5f4_exti_set_nvic,
     mm_stm32h5f4_watchdog_tick,
     mm_stm32h5_timer_output
