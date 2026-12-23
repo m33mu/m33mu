@@ -37,6 +37,9 @@ enum mm_sau_attr {
  * - If SAU is disabled: Secure.
  * - If SAU is enabled: highest-numbered enabled matching region wins.
  * - If no region matches: Secure, unless SAU_CTRL.ALLNS is set.
+ *
+ * On a target with idau_nsc, ALLNS counts only while the SAU is disabled, and
+ * Non-secure becomes NSC where the IDAU says NSC.
  */
 enum mm_sau_attr mm_sau_attr_for_addr(const struct mm_scs *scs, mm_u32 addr);
 

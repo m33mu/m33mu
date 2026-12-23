@@ -154,6 +154,10 @@ struct mm_target_cfg {
     mm_u64 (*adc_cycles_until_event)(void);
 
     const struct mm_target_backup_ops *backup;
+
+    /* Optional IDAU: Non-secure in the SAU is still Non-secure callable at addr.
+     * With it, ALLNS counts only while the SAU is disabled. */
+    mm_bool (*idau_nsc)(mm_u32 addr);
 };
 
 #define MM_TARGET_FLAG_NVM_WRITEONCE (1u << 0)

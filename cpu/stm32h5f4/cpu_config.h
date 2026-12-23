@@ -78,6 +78,7 @@ static const struct mm_ram_region STM32H5F4_RAM_REGIONS[] = {
 #define STM32H5F4_ADC_TICK               stm32h5_adc_tick
 #define STM32H5F4_ADC_CYCLES_UNTIL_EVENT stm32h5_adc_cycles_until_event
 #define STM32H5F4_BACKUP      (&stm32h5_backup_h5f4)
+#define STM32H5F4_IDAU_NSC    0
 #define STM32H5F4_TZ_ATTR     mm_stm32h5f4_tz_attr_for_addr
 
 #define STM32H5F4_FLAGS (MM_TARGET_FLAG_NVM_WRITEONCE | MM_TARGET_FLAG_FPU)

@@ -2770,6 +2770,12 @@ static enum mm_sec_state prot_mux_bus_attr(void *opaque, mm_u32 addr)
     return mm_prot_bus_attr_for_addr(g_active_prot_ctx, addr);
 }
 
+static mm_bool prot_mux_ns_entry(void *opaque, mm_u32 addr)
+{
+    (void)opaque;
+    return mm_prot_ns_entry(g_active_prot_ctx, addr);
+}
+
 static mm_bool allow_system_reset(const struct mm_target_cfg *cfg, const char *cpu_name)
 {
     if (cfg == 0 || cpu_name == 0) {
@@ -5492,6 +5498,7 @@ int main(int argc, char **argv)
                     /* No TrustZone: the target IDAU attribution must not
                      * fault accesses either. */
                     execution.target.tz_attr_for_addr = 0;
+                    execution.target.idau_nsc = 0;
                     /* Running the core non-secure only models a
                      * TrustZone-disabled part when the non-secure view is the
                      * base address, as it is on the NXP and ST targets that
@@ -5523,6 +5530,7 @@ int main(int argc, char **argv)
                             /* No TrustZone: the target IDAU attribution must
                              * not fault accesses either. */
                             execution.target.tz_attr_for_addr = 0;
+                            execution.target.idau_nsc = 0;
                             mm_mcxn947_romapi_set_tz_disabled(MM_TRUE);
                             printf("[TZ] Non-secure boot detected (SP=0x%08lx); TrustZone disabled\n",
                                    (unsigned long)initial_sp);
@@ -5675,6 +5683,7 @@ int main(int argc, char **argv)
             g_active_prot_ctx = &execution.protection[0];
             mm_memmap_set_interceptor(&execution.map, prot_mux_interceptor, 0);
             mm_memmap_set_bus_attr(&execution.map, prot_mux_bus_attr, 0);
+            mm_memmap_set_ns_entry(&execution.map, prot_mux_ns_entry, 0);
             mm_prot_add_region(&execution.protection[0], execution.target.flash_base_s, execution.target.flash_size_s, MM_PROT_PERM_READ | MM_PROT_PERM_WRITE | MM_PROT_PERM_EXEC, MM_SECURE);
             mm_prot_add_region(&execution.protection[0], execution.target.flash_base_ns, execution.target.flash_size_ns, MM_PROT_PERM_READ | MM_PROT_PERM_WRITE | MM_PROT_PERM_EXEC, MM_NONSECURE);
             /* Secure code may address the non-secure flash alias: on ARMv8-M a
