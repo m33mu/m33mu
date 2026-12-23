@@ -43,7 +43,6 @@
 #include "m33mu/flash_persist.h"
 #include "m33mu/flash_ops.h"
 #include "m33mu/optbytes.h"
-#include "m33mu/code_cache.h"
 #include "m33mu/target_hal.h"
 #include "m33mu/otp.h"
 #include "m33mu/spi_bus.h"
@@ -1706,6 +1705,7 @@ static void flash_apply_erase(mm_u32 cr_off, mm_u32 sr_off)
     }
     flash_set_busy(sr_off, MM_TRUE);
     memset(flash_ctl.flash + start, 0xFF, length);
+    mm_memmap_note_flash_write(flash_ctl.map, start, length);
     flash_set_busy(sr_off, MM_FALSE);
     flash_set_eop(sr_off);
     if (flash_ctl.persist != 0 && flash_ctl.persist->enabled) {
@@ -1768,10 +1768,7 @@ static void flash_wb_commit(mm_bool force)
         flash_ctl.flash[off + i] &= data[i];
     }
     flash_set_eop(sr_off);
-    if (flash_ctl.map != 0 && flash_ctl.map->code_cache != 0) {
-        mm_code_cache_note_write(flash_ctl.map->code_cache, flash_ctl.base_s + off, 16u);
-        mm_code_cache_note_write(flash_ctl.map->code_cache, flash_ctl.base_ns + off, 16u);
-    }
+    mm_memmap_note_flash_write(flash_ctl.map, off, 16u);
     if (flash_ctl.persist != 0 && flash_ctl.persist->enabled) {
         mm_flash_persist_flush((struct mm_flash_persist *)flash_ctl.persist, off, 16u);
     }

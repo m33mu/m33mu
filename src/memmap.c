@@ -394,6 +394,20 @@ void mm_memmap_set_code_cache(struct mm_memmap *map, struct mm_code_cache *cc)
     map->code_cache = cc;
 }
 
+void mm_memmap_note_flash_write(struct mm_memmap *map, mm_u32 offset, mm_u32 size)
+{
+    if (map == 0 || map->code_cache == 0) {
+        return;
+    }
+    mm_code_cache_note_write(map->code_cache, map->flash_base_s + offset, size);
+    if (map->flash_base_ns != map->flash_base_s) {
+        mm_code_cache_note_write(map->code_cache, map->flash_base_ns + offset, size);
+    }
+    if (map->flash_base_s2 != 0u) {
+        mm_code_cache_note_write(map->code_cache, map->flash_base_s2 + offset, size);
+    }
+}
+
 void mm_memmap_set_write_observer(struct mm_memmap *map, mm_write_observer fn, void *opaque)
 {
     if (map == 0) return;
@@ -621,9 +635,7 @@ mm_bool mm_memmap_write(struct mm_memmap *map, enum mm_sec_state sec, mm_u32 add
         }
         if (addr >= base && (addr - base) + size <= size_limit) {
             if (map->flash_write(map->flash_write_opaque, sec, addr, size, value)) {
-                if (map->code_cache != 0) {
-                    mm_code_cache_note_write(map->code_cache, addr, size);
-                }
+                mm_memmap_note_flash_write(map, addr - base, size);
                 return MM_TRUE;
             }
             return MM_FALSE;
@@ -637,9 +649,7 @@ mm_bool mm_memmap_write(struct mm_memmap *map, enum mm_sec_state sec, mm_u32 add
             }
             if (addr >= base && (addr - base) + size <= size_limit) {
                 if (map->flash_write(map->flash_write_opaque, sec, addr, size, value)) {
-                    if (map->code_cache != 0) {
-                        mm_code_cache_note_write(map->code_cache, addr, size);
-                    }
+                    mm_memmap_note_flash_write(map, addr - base, size);
                     return MM_TRUE;
                 }
                 return MM_FALSE;
@@ -653,9 +663,7 @@ mm_bool mm_memmap_write(struct mm_memmap *map, enum mm_sec_state sec, mm_u32 add
         }
         if (addr >= base && (addr - base) + size <= size_limit) {
             if (map->flash_write(map->flash_write_opaque, sec, addr, size, value)) {
-                if (map->code_cache != 0) {
-                    mm_code_cache_note_write(map->code_cache, addr, size);
-                }
+                mm_memmap_note_flash_write(map, addr - base, size);
                 return MM_TRUE;
             }
             return MM_FALSE;

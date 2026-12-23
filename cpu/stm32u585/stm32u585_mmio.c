@@ -411,6 +411,7 @@ struct flash_state {
     mm_u8 sec_key_stage;
     mm_bool dualbank_enabled;
     mm_bool swap_active;
+    struct mm_memmap *map;
 };
 
 struct ucpd_state {
@@ -1307,6 +1308,7 @@ static void flash_apply_erase(mm_u32 cr_off, mm_u32 sr_off)
     }
     flash_set_busy(sr_off, MM_TRUE);
     memset(flash_ctl.flash + start, 0xFF, length);
+    mm_memmap_note_flash_write(flash_ctl.map, start, length);
     flash_set_busy(sr_off, MM_FALSE);
     flash_set_eop(sr_off);
     if (flash_ctl.persist != 0 && flash_ctl.persist->enabled) {
@@ -2597,6 +2599,7 @@ void mm_stm32u585_flash_bind(struct mm_memmap *map,
     flash_ctl.flags = flags;
     flash_ctl.base_s = map->flash_base_s;
     flash_ctl.base_ns = map->flash_base_ns;
+    flash_ctl.map = map;
     flash_ctl.dualbank_enabled = (flags & MM_TARGET_FLAG_DUALBANK) != 0u;
     flash_sync_option_regs(&flash_ctl);
     mm_memmap_set_flash_writer(map, flash_write_cb, &flash_ctl);
