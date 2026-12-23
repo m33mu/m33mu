@@ -160,6 +160,11 @@ extern void mm_system_request_reset(void);
 #define EXTI_SEC_BASE 0x54022000u
 #define EXTI_SIZE     0x400u
 
+/* OTFDEC1 base addresses */
+#define OTFDEC_BASE     0x46005000u
+#define OTFDEC_SEC_BASE 0x56005000u
+#define OTFDEC_SIZE     0x400u
+
 /* DBGMCU base address */
 #define DBGMCU_BASE   0x44024000u
 #define DBGMCU_SIZE   0x1000u
@@ -2300,6 +2305,12 @@ static mm_bool sbs_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 
     return simple_blk_write(opaque, offset, size_bytes, (value & ~hidden) | (old & hidden));
 }
 
+static mm_bool otfdec_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 value)
+{
+    if (stm32h5_gtzc_refuses(STM32H5_GTZC_EVENT_OTFDEC1)) return MM_TRUE;
+    return mm_otfdec_write(opaque, offset, size_bytes, value);
+}
+
 static mm_bool dbgmcu_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 value)
 {
     struct simple_blk *b = (struct simple_blk *)opaque;
@@ -3296,13 +3307,13 @@ static mm_bool stm32h5_register_mmio_impl(struct mmio_bus *bus)
         otfdec_state = mm_otfdec_new();
     }
     if (otfdec_state != 0) {
-        reg.base  = 0x420C5000u;
-        reg.size  = 0x400u;
+        reg.base  = OTFDEC_BASE;
+        reg.size  = OTFDEC_SIZE;
         reg.opaque = otfdec_state;
         reg.read  = mm_otfdec_read;
-        reg.write = mm_otfdec_write;
+        reg.write = otfdec_write;
         if (!mmio_bus_register_region(bus, &reg)) return MM_FALSE;
-        reg.base  = 0x520C5000u;
+        reg.base  = OTFDEC_SEC_BASE;
         if (!mmio_bus_register_region(bus, &reg)) return MM_FALSE;
         mm_spiflash_set_decrypt_hook(mm_otfdec_decrypt_block, otfdec_state);
     }
