@@ -36,6 +36,8 @@ static enum mm_sec_state g_dma_sec = MM_NONSECURE;
 static enum mm_access_mode g_access_mode = MM_ACCESS_MODE_CPU;
 static mm_bool g_bus_error = MM_FALSE;
 
+#define SG_HALFWORD 0xE97Fu     /* both halves of SG */
+
 #define MM_INTERCEPT_OK(map, type, sec, addr, size) \
     (g_dma_access || (map)->interceptor == 0 || \
      (map)->interceptor((map)->interceptor_opaque, (type), (sec), (addr), (size)))
@@ -319,6 +321,8 @@ void mm_memmap_init(struct mm_memmap *map, struct mmio_region *regions, size_t r
     map->bus_attr_opaque = 0;
     map->bus_filter = 0;
     map->bus_filter_opaque = 0;
+    map->ns_entry = 0;
+    map->ns_entry_opaque = 0;
     map->write_observer = 0;
     map->write_observer_opaque = 0;
     map->code_cache = 0;
@@ -365,6 +369,13 @@ void mm_memmap_set_bus_filter(struct mm_memmap *map, mm_bus_filter_cb fn, void *
     if (map == 0) return;
     map->bus_filter = fn;
     map->bus_filter_opaque = opaque;
+}
+
+void mm_memmap_set_ns_entry(struct mm_memmap *map, mm_ns_entry_cb fn, void *opaque)
+{
+    if (map == 0) return;
+    map->ns_entry = fn;
+    map->ns_entry_opaque = opaque;
 }
 
 mm_bool mm_memmap_take_bus_error(void)
@@ -890,7 +901,14 @@ mm_bool mm_memmap_fetch_read16(const struct mm_memmap *map, enum mm_sec_state se
         *value_out = 0u;
         return MM_TRUE;
     }
-    return fetch16_mapped(map, addr, value_out);
+    if (!fetch16_mapped(map, addr, value_out)) {
+        return MM_FALSE;
+    }
+    if (sec == MM_NONSECURE && *value_out != SG_HALFWORD && map->ns_entry != 0 &&
+        !mm_memmap_unfiltered()) {
+        return map->ns_entry(map->ns_entry_opaque, addr);
+    }
+    return MM_TRUE;
 }
 
 mm_bool mm_memmap_read8(const struct mm_memmap *map, enum mm_sec_state sec, mm_u32 addr, mm_u8 *value_out)

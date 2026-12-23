@@ -20,6 +20,7 @@
  */
 
 #include "m33mu/sau.h"
+#include "m33mu/target_hal.h"
 
 #define SAU_CTRL_ENABLE 0x1u
 #define SAU_CTRL_ALLNS  0x2u
@@ -44,6 +45,12 @@ static mm_bool sau_region_matches(mm_u32 rbar, mm_u32 rlar, mm_u32 addr)
     return addr <= limit;
 }
 
+static enum mm_sau_attr idau_combine(const struct mm_target_cfg *cfg, enum mm_sau_attr attr,
+                                     mm_u32 addr)
+{
+    return (attr == MM_SAU_NONSECURE && cfg->idau_nsc(addr)) ? MM_SAU_NSC : attr;
+}
+
 mm_bool mm_sau_attr_region_for_addr(const struct mm_scs *scs,
                                     mm_u32 addr,
                                     enum mm_sau_attr *attr_out,
@@ -52,6 +59,8 @@ mm_bool mm_sau_attr_region_for_addr(const struct mm_scs *scs,
     int i;
     mm_bool enable;
     mm_bool allns;
+    mm_bool combined;
+    const struct mm_target_cfg *cfg = mm_target_current_cfg();
     enum mm_sau_attr attr = MM_SAU_SECURE;
 
     if (scs == 0) {
@@ -66,9 +75,11 @@ mm_bool mm_sau_attr_region_for_addr(const struct mm_scs *scs,
 
     enable = (scs->sau_ctrl & SAU_CTRL_ENABLE) != 0u;
     allns = (scs->sau_ctrl & SAU_CTRL_ALLNS) != 0u;
+    combined = cfg != 0 && cfg->idau_nsc != 0;
     if (!enable) {
         if (attr_out != 0) {
-            *attr_out = MM_SAU_SECURE;
+            *attr_out = (combined && allns) ?
+                idau_combine(cfg, MM_SAU_NONSECURE, addr) : MM_SAU_SECURE;
         }
         if (region_out != 0) {
             *region_out = 0u;
@@ -87,7 +98,7 @@ mm_bool mm_sau_attr_region_for_addr(const struct mm_scs *scs,
                 attr = MM_SAU_NONSECURE;
             }
             if (attr_out != 0) {
-                *attr_out = attr;
+                *attr_out = combined ? idau_combine(cfg, attr, addr) : attr;
             }
             if (region_out != 0) {
                 *region_out = (mm_u32)i;
@@ -97,7 +108,7 @@ mm_bool mm_sau_attr_region_for_addr(const struct mm_scs *scs,
     }
 
     if (attr_out != 0) {
-        *attr_out = allns ? MM_SAU_NONSECURE : MM_SAU_SECURE;
+        *attr_out = (allns && !combined) ? MM_SAU_NONSECURE : MM_SAU_SECURE;
     }
     if (region_out != 0) {
         *region_out = 0u;

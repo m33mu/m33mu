@@ -205,7 +205,8 @@ enum mm_sec_state mm_prot_bus_attr_for_addr(const struct mm_prot_ctx *ctx,
     if (target_attr_for_addr(ctx, addr, &attr, &addr_sec)) {
         return addr_sec;
     }
-    if (ctx->scs == 0) {
+    /* The SAU can only choose between NSC and Secure here. */
+    if (ctx->scs == 0 || (ctx->cfg != 0 && ctx->cfg->idau_nsc != 0 && ctx->cfg->idau_nsc(addr))) {
         return MM_SECURE;
     }
     attr = mm_sau_attr_for_addr(ctx->scs, addr);
@@ -626,5 +627,17 @@ mm_bool mm_prot_interceptor(void *opaque, enum mm_access_type type, enum mm_sec_
     /* No matching region: fault. */
     memfault_reason(ctx, type, sec, addr, "no-region", attr, addr_sec, mpcbb_hit);
     record_memfault(ctx, sec, type, addr);
+    return MM_FALSE;
+}
+
+mm_bool mm_prot_ns_entry(void *opaque, mm_u32 addr)
+{
+    struct mm_prot_ctx *ctx = (struct mm_prot_ctx *)opaque;
+
+    if (ctx == 0 || ctx->scs == 0 || ctx->cfg == 0 || ctx->cfg->idau_nsc == 0 ||
+        mm_sau_attr_for_addr(ctx->scs, addr) != MM_SAU_NSC) {
+        return MM_TRUE;
+    }
+    record_securefault(ctx, MM_ACCESS_EXEC, addr);
     return MM_FALSE;
 }
