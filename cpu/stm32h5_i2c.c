@@ -339,6 +339,7 @@ mm_bool stm32_i2c_init_at(struct mmio_bus *bus, struct mm_nvic *nvic,
     g_i2c_init_done = MM_TRUE;
     for (i = 0; i < count; ++i) {
         struct mmio_region reg;
+        memset(&reg, 0, sizeof(reg));
         memset(&g_i2c[i], 0, sizeof(g_i2c[i]));
         g_i2c[i].base = bases_ns[i];
         g_i2c[i].bus_index = (int)i + 1;

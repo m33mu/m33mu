@@ -26,6 +26,7 @@
 #include "m33mu/vector.h"
 #include <stdlib.h>
 #include <stdio.h>
+#include <string.h>
 
 static mm_nvic_enable_hook_t g_enable_hook = 0;
 static void *g_enable_hook_opaque = 0;
@@ -440,6 +441,7 @@ mm_bool mm_nvic_register_mmio(struct mm_nvic *nvic, struct mmio_bus *bus)
     static struct mm_nvic_mmio ctx;
     struct mmio_region reg;
 
+    memset(&reg, 0, sizeof(reg));
     ctx.nvic = nvic;
     reg.base = 0xE000E400u;
     reg.size = 0x100u;
