@@ -162,6 +162,20 @@ static int parse_hex_u32(const char *s, size_t len, mm_u32 *out)
     return 0;
 }
 
+/* "offset,length" of a qXfer read. */
+static mm_bool parse_xfer_range(const char *s, mm_u32 *offset, mm_u32 *length)
+{
+    unsigned long off = 0;
+    unsigned long len = 0;
+
+    if (sscanf(s, "%lx,%lx", &off, &len) != 2 || off > 0xFFFFFFFFul || len > 0xFFFFFFFFul) {
+        return MM_FALSE;
+    }
+    *offset = (mm_u32)off;
+    *length = (mm_u32)len;
+    return MM_TRUE;
+}
+
 static void gdb_send_packet(int fd, const char *payload)
 {
     unsigned char csum = 0;
@@ -1510,21 +1524,20 @@ void mm_gdb_stub_handle(struct mm_gdb_stub *stub, struct mm_cpu *cpu, struct mm_
             if (after_obj != 0 &&
                 (strncmp(obj, "target.xml", (size_t)(after_obj - obj)) == 0 ||
                  strncmp(obj, "target-features", (size_t)(after_obj - obj)) == 0)) {
-                if (sscanf(after_obj + 1, "%lx,%lx", (unsigned long *)&offset, (unsigned long *)&length) == 2) {
+                if (parse_xfer_range(after_obj + 1, &offset, &length)) {
                     size_t xml_len = strlen(target_xml);
-                    const char *chunk = target_xml + offset;
                     char hdr = 'l';
                     if (offset >= xml_len) {
                         gdb_send_packet(stub->client_fd, "l");
                         break;
                     }
-                    if (offset + length < xml_len) {
+                    if (length < xml_len - offset) {
                         hdr = 'm';
                     } else {
                         length = (mm_u32)(xml_len - offset);
                     }
                     if (length + 2u < sizeof(buf)) {
-                        memcpy(buf + 1, chunk, length);
+                        memcpy(buf + 1, target_xml + offset, length);
                         buf[0] = hdr;
                         buf[length + 1u] = '\0';
                         gdb_send_packet(stub->client_fd, buf);
@@ -1547,7 +1560,7 @@ void mm_gdb_stub_handle(struct mm_gdb_stub *stub, struct mm_cpu *cpu, struct mm_
                 gdb_send_error(stub, 1);
                 break;
             }
-            if (sscanf(p, "%lx,%lx", (unsigned long *)&offset, (unsigned long *)&length) != 2) {
+            if (!parse_xfer_range(p, &offset, &length)) {
                 gdb_send_error(stub, 1);
                 break;
             }
@@ -1556,7 +1569,7 @@ void mm_gdb_stub_handle(struct mm_gdb_stub *stub, struct mm_cpu *cpu, struct mm_
                 gdb_send_packet(stub->client_fd, "l");
                 break;
             }
-            if (offset + length > path_len) {
+            if (length > path_len - offset) {
                 length = (mm_u32)(path_len - offset);
             }
             if (length + 2u < sizeof(buf)) {
@@ -1611,8 +1624,8 @@ void mm_gdb_stub_handle(struct mm_gdb_stub *stub, struct mm_cpu *cpu, struct mm_
         }
     } break;
     case 'p': {
-        mm_u32 idx = 0;
-        if (sscanf(buf + 1, "%lx", (unsigned long *)&idx) == 1 && idx < GDB_REG_COUNT) {
+        unsigned long idx = 0;
+        if (sscanf(buf + 1, "%lx", &idx) == 1 && idx < GDB_REG_COUNT) {
             mm_u32 val = 0;
             switch (idx) {
             case 0: case 1: case 2: case 3: case 4: case 5: case 6: case 7:
@@ -1669,7 +1682,7 @@ void mm_gdb_stub_handle(struct mm_gdb_stub *stub, struct mm_cpu *cpu, struct mm_
     case 'P': {
         /* Single register write: P<regnum>=<val>
          * <val> is 8 hex digits, little-endian (same byte order as 'g' response). */
-        mm_u32 idx = 0;
+        unsigned long idx = 0;
         const char *eq;
         const char *vp;
         mm_u32 val = 0;
@@ -1677,7 +1690,7 @@ void mm_gdb_stub_handle(struct mm_gdb_stub *stub, struct mm_cpu *cpu, struct mm_
         mm_bool parse_ok = MM_TRUE;
 
         eq = strchr(buf + 1, '=');
-        if (eq == NULL || sscanf(buf + 1, "%lx", (unsigned long *)&idx) != 1 || idx >= GDB_REG_COUNT) {
+        if (eq == NULL || sscanf(buf + 1, "%lx", &idx) != 1 || idx >= GDB_REG_COUNT) {
             gdb_send_error(stub, 1);
             break;
         }
