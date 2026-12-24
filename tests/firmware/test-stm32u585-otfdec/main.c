@@ -3,15 +3,16 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
  * Verifies that the OTFDEC peripheral correctly decrypts bytes read from
- * the mmap'd SPI flash region at 0x60000000.
+ * the mmap'd SPI flash region at 0x60000000 with CR=0 (decryption mode).
  *
  * Test parameters match gen_blob.py:
- *   KEY0..KEY3 = 0x03020100 / 0x07060504 / 0x0b0a0908 / 0x0f0e0d0c
- *   (key bytes: 0x00..0x0f)
+ *   KEYR0..KEYR3 = 0x0C0D0E0F / 0x08090A0B / 0x04050607 / 0x00010203
+ *   (AES key bytes 00..0f, KEYR3 first in the hardware data path)
  *   NONCE_LO  = 0xDEADBEEF  (RxNONCER0)
  *   NONCE_HI  = 0xCAFEBABE  (RxNONCER1)
- *   START_ADDR = 0x60000000
- *   END_ADDR   = 0x600000FF
+ *   REGION_VERSION = 1
+ *   START_ADDR = 0x60000000  (mmap base)
+ *   END_ADDR   = 0x6000FFFF
  *
  * Expected plaintext at 0x60000000[0..15]:
  *   01 23 45 67  89 AB CD EF  FE DC BA 98  76 54 32 10
@@ -50,8 +51,9 @@ volatile uint32_t systick_ms = 0;
 #define OTFDEC_R0_KEY2      (*(volatile uint32_t *)(OTFDEC_R0_BASE + 0x1Cu))
 #define OTFDEC_R0_KEY3      (*(volatile uint32_t *)(OTFDEC_R0_BASE + 0x20u))
 
-#define OTFDEC_CR_EN        (1u << 0)
-#define OTFDEC_CFGR_EN      (1u << 0)
+#define OTFDEC_CR_ENC        (1u << 0)
+#define OTFDEC_CFGR_REG_EN   (1u << 0)
+#define OTFDEC_CFGR_VERSION(v) ((uint32_t)(v) << 16)
 
 /* -----------------------------------------------------------------------
  * USART3 (for printf)
@@ -152,25 +154,23 @@ int main(void)
      * Configure OTFDEC region 0
      * --------------------------------------------------------------- */
 
-    /* Write key (little-endian word order) */
-    OTFDEC_R0_KEY0 = 0x03020100u;
-    OTFDEC_R0_KEY1 = 0x07060504u;
-    OTFDEC_R0_KEY2 = 0x0b0a0908u;
-    OTFDEC_R0_KEY3 = 0x0f0e0d0cu;
+    /* KEYR3..KEYR0 are the AES key words, most significant first. */
+    OTFDEC_R0_KEY0 = 0x0C0D0E0Fu;
+    OTFDEC_R0_KEY1 = 0x08090A0Bu;
+    OTFDEC_R0_KEY2 = 0x04050607u;
+    OTFDEC_R0_KEY3 = 0x00010203u;
 
     /* Write nonce: NONCE_LO (NONCE R0) = 0xDEADBEEF, NONCE_HI (NONCE R1) = 0xCAFEBABE */
     OTFDEC_R0_NONCE0 = 0xDEADBEEFu;
     OTFDEC_R0_NONCE1 = 0xCAFEBABEu;
 
-    /* Address range */
+    /* Address range and region version used by the AES counter. */
     OTFDEC_R0_STARTADDR = 0x60000000u;
-    OTFDEC_R0_ENDADDR   = 0x600000FFu;
+    OTFDEC_R0_ENDADDR   = 0x6000FFFFu;
 
-    /* Enable region */
-    OTFDEC_R0_CFGR = OTFDEC_CFGR_EN;
-
-    /* Enable global OTFDEC */
-    OTFDEC_CR = OTFDEC_CR_EN;
+    /* REG_EN enables the region.  CR remains 0: decryption is the default. */
+    OTFDEC_R0_CFGR = OTFDEC_CFGR_REG_EN | OTFDEC_CFGR_VERSION(1u);
+    OTFDEC_CR = 0u;
 
     /* ---------------------------------------------------------------
      * Read 16 bytes from the mmap'd flash and compare to expected

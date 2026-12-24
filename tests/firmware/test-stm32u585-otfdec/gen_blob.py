@@ -8,23 +8,28 @@ Usage:
 If output_file is given, writes spi_flash.bin there.
 If not given, writes binary data to stdout.
 
-Algorithm: AES-128-CTR using the OTFDEC counter format per RM0481 §40.4.
-Counter block:
-    Word[0] = NONCE_HI  (4 bytes, big-endian)
-    Word[1] = NONCE_LO  (4 bytes, big-endian)
-    Word[2] = START_ADDR & ~0xF  (4 bytes, big-endian)
-    Word[3] = block_addr (16-byte aligned absolute address, big-endian)
+Algorithm: AES-128-CTR using the OTFDEC counter format per RM0481.
+The 128-bit counter words, most significant first, are:
+    NONCER1
+    NONCER0
+    {16'b0, REGION_VERSION}
+    {2'b0, REGION_NUMBER - 1, block_addr[31:4]}
+Each word is placed in big-endian byte order.  The AES key is KEYR3..KEYR0,
+also most-significant word first.  The firmware register values below produce
+KEY_BYTES = 00..0f.
 
-The emulator applies: plaintext = AES-ECB(key, ctr_block) XOR ciphertext
+The emulator applies: plaintext = AES-ECB(key, ctr_block) XOR ciphertext.
 So to produce ciphertext from plaintext:
     ciphertext = AES-ECB(key, ctr_block) XOR plaintext
 
 Fixed parameters (must match main.c):
-    KEY       = bytes 0x00..0x0f (KEY0=0x03020100, KEY1=0x07060504, ...)
+    KEYR0..3 = 0x0C0D0E0F, 0x08090A0B, 0x04050607, 0x00010203
     NONCE_LO  = 0xDEADBEEF
     NONCE_HI  = 0xCAFEBABE
+    REGION_VERSION = 1
+    REGION_NUMBER = 1
     START_ADDR = 0x60000000  (mmap base)
-    END_ADDR   = 0x600000FF  (start + 255)
+    END_ADDR   = 0x6000FFFF
 """
 
 import sys
@@ -165,31 +170,17 @@ def aes128_encrypt_block(key_bytes, plaintext_bytes):
 
 
 # -------------------------------------------------------------------------
-# Test parameters — MUST match the values in main.c
-#
-# KEY is stored as 4 x uint32 little-endian words in the firmware:
-#   KEY0 = 0x03020100  -> key bytes [0x00, 0x01, 0x02, 0x03]
-#   KEY1 = 0x07060504  -> key bytes [0x04, 0x05, 0x06, 0x07]
-#   KEY2 = 0x0b0a0908  -> key bytes [0x08, 0x09, 0x0a, 0x0b]
-#   KEY3 = 0x0f0e0d0c  -> key bytes [0x0c, 0x0d, 0x0e, 0x0f]
-#
-# NONCE_LO = 0xDEADBEEF (RxNONCER0)
-# NONCE_HI = 0xCAFEBABE (RxNONCER1)
-# START_ADDR = 0x60000000
-# END_ADDR   = 0x600000FF
+# Test parameters -- MUST match the values in main.c
 # -------------------------------------------------------------------------
 
-KEY_BYTES = bytes([
-    0x00, 0x01, 0x02, 0x03,
-    0x04, 0x05, 0x06, 0x07,
-    0x08, 0x09, 0x0a, 0x0b,
-    0x0c, 0x0d, 0x0e, 0x0f,
-])
+KEY_BYTES = bytes(range(16))
 
 NONCE_LO   = 0xDEADBEEF
 NONCE_HI   = 0xCAFEBABE
+VERSION    = 1
+REGION_NUMBER = 1
 START_ADDR = 0x60000000
-END_ADDR   = 0x600000FF
+END_ADDR   = 0x6000FFFF
 
 FLASH_SIZE = 4096
 
@@ -201,22 +192,22 @@ PLAINTEXT = bytes([
 ])
 
 
-def otfdec_ctr_block(nonce_hi, nonce_lo, start_addr, block_addr):
-    """Build the 16-byte OTFDEC counter block (big-endian word layout)."""
-    start_hi = start_addr & 0xFFFFFFF0
-    block_w  = block_addr & 0xFFFFFFF0
-    return struct.pack(">IIII", nonce_hi, nonce_lo, start_hi, block_w)
+def otfdec_ctr_block(nonce_hi, nonce_lo, version, region_number, block_addr):
+    """Build the 16-byte OTFDEC counter block in hardware byte order."""
+    low_word = ((block_addr >> 4) & 0x0FFFFFFF) | ((region_number - 1) << 28)
+    return struct.pack(">IIII", nonce_hi, nonce_lo, version, low_word)
 
 
-def encrypt_block(key_bytes, nonce_hi, nonce_lo, start_addr, block_addr, plaintext):
+def encrypt_block(key_bytes, nonce_hi, nonce_lo, version, region_number,
+                  block_addr, plaintext):
     """Encrypt 16 bytes using OTFDEC CTR mode."""
-    ctr = otfdec_ctr_block(nonce_hi, nonce_lo, start_addr, block_addr)
+    ctr = otfdec_ctr_block(nonce_hi, nonce_lo, version, region_number, block_addr)
     keystream = aes128_encrypt_block(key_bytes, ctr)
     return bytes(p ^ k for p, k in zip(plaintext, keystream))
 
 
 def _self_test():
-    """Verify AES-128 against FIPS-197 test vector."""
+    """Verify AES-128 and the fixed OTFDEC counter against known layouts."""
     key = bytes(range(16))
     pt  = bytes([0x00,0x11,0x22,0x33,0x44,0x55,0x66,0x77,
                  0x88,0x99,0xaa,0xbb,0xcc,0xdd,0xee,0xff])
@@ -227,6 +218,14 @@ def _self_test():
         sys.stderr.write("AES SELF-TEST FAILED\n")
         sys.stderr.write("  got: {}\n".format(ct.hex()))
         sys.stderr.write("  exp: {}\n".format(exp.hex()))
+        sys.exit(1)
+
+    ctr = otfdec_ctr_block(NONCE_HI, NONCE_LO, VERSION, REGION_NUMBER, START_ADDR)
+    expected_ctr = bytes.fromhex("cafebabe deadbeef 00000001 06000000")
+    if ctr != expected_ctr:
+        sys.stderr.write("OTFDEC COUNTER SELF-TEST FAILED\n")
+        sys.stderr.write("  got: {}\n".format(ctr.hex()))
+        sys.stderr.write("  exp: {}\n".format(expected_ctr.hex()))
         sys.exit(1)
 
 
@@ -244,7 +243,7 @@ def main():
 
     block_addr = START_ADDR
     ciphertext = encrypt_block(KEY_BYTES, NONCE_HI, NONCE_LO,
-                               START_ADDR, block_addr, PLAINTEXT)
+                               VERSION, REGION_NUMBER, block_addr, PLAINTEXT)
     flash_data[0:16] = ciphertext
 
     if use_stdout:
@@ -253,7 +252,7 @@ def main():
         with open(output_file, 'wb') as f:
             f.write(flash_data)
 
-    ctr = otfdec_ctr_block(NONCE_HI, NONCE_LO, START_ADDR, START_ADDR)
+    ctr = otfdec_ctr_block(NONCE_HI, NONCE_LO, VERSION, REGION_NUMBER, START_ADDR)
     ks = aes128_encrypt_block(KEY_BYTES, ctr)
     sys.stderr.write("OTFDEC gen_blob.py:\n")
     sys.stderr.write("  Plaintext:  {}\n".format(' '.join('{:02x}'.format(b) for b in PLAINTEXT)))
