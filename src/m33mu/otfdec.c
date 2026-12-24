@@ -13,23 +13,16 @@
  * Implements the 4-region AES-CTR decryption engine used by STM32H5/U585
  * for on-the-fly decryption of SPI-flash XIP regions.
  *
- * Reference: RM0481 (STM32H5) §40, RM0456 (STM32U5) §42.
+ * Reference: RM0481 (STM32H5) OTFDEC chapter, RM0456 (STM32U5) OTFDEC
+ * chapter, and the STM32U5/STM32H5 CMSIS and HAL register definitions.
  *
- * AES-CTR counter block per RM0481 §40.4:
- *   Word[0] = NONCE_HI (RxNONCER1)
- *   Word[1] = NONCE_LO (RxNONCER0)
- *   Word[2] = RxSTARTADDR[31:4]  (upper bits, lower 4 forced to 0)
- *   Word[3] = block_address & ~0xFu
- * The 16-byte keystream = AES-128-ECB(key, counter_block)
- * Plaintext = ciphertext XOR keystream
- *
- * KEYCRC: 8-bit CRC over the 128-bit key.
- * Per RM0481 §40.6.3, KEYCRC is computed using CRC-8 with the Castagnoli
- * polynomial (0x1EDC6F41, reduced to byte-width polynomial 0x1D reflected
- * as 0xB8 = standard CRC-8/CDMA2000).
- * Assumption: use CRC-8/MAXIM (0x31, init=0x00, no reflect) as a pragmatic
- * stand-in; firmware typically treats KEYCRC as write-confirm only.
- * The exact CRC variant is not critical for functional test correctness.
+ * The counter is the 128-bit value specified by RM0481, not a pair of
+ * absolute addresses.  Its words, from most to least significant, are:
+ *   NONCER1, NONCER0, {16'b0, region version},
+ *   {2'b0, region number - 1, block address[31:4]}.
+ * The AES key and counter words are supplied most-significant word first,
+ * with each word in big-endian byte order (KEYR3..KEYR0 and offset 0xC..0x0
+ * in the hardware data path).
  */
 
 #include <string.h>
@@ -45,23 +38,24 @@
 
 /* Top-level offsets */
 #define OTFDEC_CR       0x000u
-#define OTFDEC_ISR      0x0C0u
-#define OTFDEC_ICR      0x0C4u
-#define OTFDEC_IER      0x0C8u
-#define OTFDEC_PRIVCFGR 0x0CCu
+#define OTFDEC_PRIVCFGR 0x010u
+#define OTFDEC_ISR      0x300u
+#define OTFDEC_ICR      0x304u
+#define OTFDEC_IER      0x308u
 #define OTFDEC_VERR     0x3F4u
 #define OTFDEC_IPIDR    0x3F8u
 #define OTFDEC_SIDR     0x3FCu
 
-/* VERR / IPIDR / SIDR reset values (RM0481 §40.6) */
-#define OTFDEC_VERR_RESET  0x00000010u   /* major=0, minor=1 */
+/* VERR / IPIDR / SIDR reset values (RM0481 OTFDEC chapter) */
+#define OTFDEC_VERR_RESET  0x00000010u
 #define OTFDEC_IPIDR_RESET 0x00170041u
 #define OTFDEC_SIDR_RESET  0xA3C5DD01u
 
-/* CR bits */
-#define OTFDEC_CR_EN (1u << 0)
+/* CR bit 0 is ENC, not a global decryption enable.  CR=0 is decryption mode. */
+#define OTFDEC_CR_ENC (1u << 0)
 
-/* Per-region base: 0x20 + r*0x30 */
+/* Per-region base: 0x20 + r*0x30.  Region 3 therefore starts at 0xB0 and
+ * its NONCER1/KEYR0..KEYR2 are at 0xC0/0xC4..0xCC; they are not ISR/ICR/IER. */
 #define OTFDEC_RX_BASE(r)    (0x20u + (mm_u32)(r) * 0x30u)
 
 /* Per-region register offsets from region base */
@@ -76,13 +70,20 @@
 #define OTFDEC_RX_KEY3_OFF    0x20u
 
 /* RxCFGR bits */
-#define CFGR_EN        (1u << 0)
-#define CFGR_KEYLOCK   (1u << 6)
-#define CFGR_CFGLOCK   (1u << 7)
-#define CFGR_KEYCRC_SHIFT 8u
-#define CFGR_KEYCRC_MASK  (0xFFu << CFGR_KEYCRC_SHIFT)
-#define CFGR_MODE_SHIFT   4u
-#define CFGR_MODE_MASK    (0x3u << CFGR_MODE_SHIFT)
+#define CFGR_REG_EN         (1u << 0)
+#define CFGR_CONFIGLOCK     (1u << 1)
+#define CFGR_KEYLOCK        (1u << 2)
+#define CFGR_MODE_SHIFT     4u
+#define CFGR_MODE_MASK      (0x3u << CFGR_MODE_SHIFT)
+#define CFGR_KEYCRC_SHIFT   8u
+#define CFGR_KEYCRC_MASK    (0xFFu << CFGR_KEYCRC_SHIFT)
+#define CFGR_VERSION_SHIFT  16u
+#define CFGR_VERSION_MASK   (0xFFFFu << CFGR_VERSION_SHIFT)
+#define CFGR_WRITABLE_MASK  (CFGR_REG_EN | CFGR_CONFIGLOCK | CFGR_KEYLOCK | \
+                             CFGR_MODE_MASK | CFGR_VERSION_MASK)
+
+#define OTFDEC_ADDR_READ_MASK 0x0FFFF000u /* bits 31:28 and 11:0 read as zero */
+#define OTFDEC_RX_END_RESET   0x00000FFFu
 
 #define OTFDEC_NREGIONS 4u
 
@@ -91,10 +92,15 @@
  * ------------------------------------------------------------------------- */
 struct otfdec_region {
     mm_u32 cfgr;       /* RxCFGR */
-    mm_u32 start_addr; /* RxSTARTADDR */
-    mm_u32 end_addr;   /* RxENDADDR */
+    mm_u32 start_addr; /* RxSTARTADDR, retained in full for the range check */
+    mm_u32 end_addr;   /* RxENDADDR, retained in full for the range check */
     mm_u32 nonce[2];   /* [0]=NONCE_LO(R0), [1]=NONCE_HI(R1) */
-    mm_u32 key[4];     /* KEY0..KEY3 (little-endian word order) */
+    mm_u32 key[4];     /* KEYR0..KEYR3 */
+
+    /* KEYCRC is valid only after KEYR0..KEYR3 were written in that order.
+     * key_written is a bit mask; key_next is the next required register. */
+    mm_u8 key_written;
+    mm_u8 key_next;
 
     /* One-block cache: avoids calling AES-ECB for every single byte read */
     mm_u32 cache_addr;  /* block-aligned address of cached block (or ~0u) */
@@ -114,32 +120,40 @@ struct mm_otfdec {
 };
 
 /* -------------------------------------------------------------------------
- * CRC-8 for KEYCRC (CRC-8/MAXIM, poly 0x31, init 0x00, no reflect)
- * RM0481 does not fully specify the variant; this is a plausible stand-in.
+ * KEYCRC
+ *
+ * RM0481 uses CRC-8 with polynomial 0x07.  The four key words are processed
+ * in KEYR0..KEYR3 order, most-significant byte first, with the per-word
+ * initialization tags 0x00, 0x01, 0x02 and 0x03.  This is deliberately not
+ * CRC-8/MAXIM (polynomial 0x31), which was used by the old model.
  * ------------------------------------------------------------------------- */
+static mm_u8 otfdec_crc8_byte(mm_u8 crc, mm_u8 data)
+{
+    int b;
+
+    crc = (mm_u8)(crc ^ data);
+    for (b = 0; b < 8; b++) {
+        if ((crc & 0x80u) != 0u) {
+            crc = (mm_u8)((crc << 1) ^ 0x07u);
+        } else {
+            crc = (mm_u8)(crc << 1);
+        }
+    }
+    return crc;
+}
+
 static mm_u8 otfdec_keycrc(const mm_u32 key[4])
 {
+    static const mm_u8 word_tag[4] = { 0x00u, 0x01u, 0x02u, 0x03u };
     mm_u8 crc = 0u;
-    mm_u8 poly = 0x31u;
-    int i;
-    int b;
-    mm_u8 key_bytes[16];
+    int word;
+    int byte_index;
 
-    /* Flatten key words to bytes, little-endian */
-    for (i = 0; i < 4; i++) {
-        key_bytes[i * 4 + 0] = (mm_u8)(key[i] & 0xFFu);
-        key_bytes[i * 4 + 1] = (mm_u8)((key[i] >> 8)  & 0xFFu);
-        key_bytes[i * 4 + 2] = (mm_u8)((key[i] >> 16) & 0xFFu);
-        key_bytes[i * 4 + 3] = (mm_u8)((key[i] >> 24) & 0xFFu);
-    }
-    for (i = 0; i < 16; i++) {
-        crc ^= key_bytes[i];
-        for (b = 0; b < 8; b++) {
-            if ((crc & 0x80u) != 0u) {
-                crc = (mm_u8)((crc << 1) ^ poly);
-            } else {
-                crc = (mm_u8)(crc << 1);
-            }
+    for (word = 0; word < 4; word++) {
+        crc = (mm_u8)(crc ^ word_tag[word]);
+        for (byte_index = 3; byte_index >= 0; byte_index--) {
+            mm_u8 data = (mm_u8)((key[word] >> (byte_index * 8)) & 0xFFu);
+            crc = otfdec_crc8_byte(crc, data);
         }
     }
     return crc;
@@ -150,7 +164,13 @@ static mm_u8 otfdec_keycrc(const mm_u32 key[4])
  * ------------------------------------------------------------------------- */
 static void otfdec_update_keycrc(struct otfdec_region *r)
 {
-    mm_u8 crc = otfdec_keycrc(r->key);
+    mm_u8 crc;
+
+    if (r->key_written != 0x0Fu) {
+        r->cfgr &= ~CFGR_KEYCRC_MASK;
+        return;
+    }
+    crc = otfdec_keycrc(r->key);
     r->cfgr = (r->cfgr & ~CFGR_KEYCRC_MASK) |
               (((mm_u32)crc << CFGR_KEYCRC_SHIFT) & CFGR_KEYCRC_MASK);
 }
@@ -162,6 +182,15 @@ static void otfdec_cache_invalidate(struct otfdec_region *r)
 {
     r->cache_addr = 0xFFFFFFFFu;
     memset(r->cache, 0, sizeof(r->cache));
+}
+
+static void otfdec_clear_key(struct otfdec_region *r)
+{
+    memset(r->key, 0, sizeof(r->key));
+    r->key_written = 0u;
+    r->key_next = 0u;
+    r->cfgr &= ~CFGR_KEYCRC_MASK;
+    otfdec_cache_invalidate(r);
 }
 
 /* -------------------------------------------------------------------------
@@ -186,6 +215,7 @@ void mm_otfdec_reset(struct mm_otfdec *od)
     }
     memset(od, 0, sizeof(*od));
     for (i = 0u; i < OTFDEC_NREGIONS; i++) {
+        od->regions[i].end_addr = OTFDEC_RX_END_RESET;
         otfdec_cache_invalidate(&od->regions[i]);
     }
 }
@@ -236,10 +266,10 @@ mm_bool mm_otfdec_read(void *opaque, mm_u32 offset, mm_u32 size_bytes,
                 v = od->regions[r].cfgr;
                 break;
             case OTFDEC_RX_START_OFF:
-                v = od->regions[r].start_addr;
+                v = od->regions[r].start_addr & OTFDEC_ADDR_READ_MASK;
                 break;
             case OTFDEC_RX_END_OFF:
-                v = od->regions[r].end_addr;
+                v = od->regions[r].end_addr & OTFDEC_ADDR_READ_MASK;
                 break;
             case OTFDEC_RX_NONCE0_OFF:
                 v = od->regions[r].nonce[0];
@@ -251,12 +281,8 @@ mm_bool mm_otfdec_read(void *opaque, mm_u32 offset, mm_u32 size_bytes,
             case OTFDEC_RX_KEY1_OFF:
             case OTFDEC_RX_KEY2_OFF:
             case OTFDEC_RX_KEY3_OFF:
-                /* KEY registers read as 0 after KEYLOCK is set, or always */
-                if ((od->regions[r].cfgr & CFGR_KEYLOCK) != 0u) {
-                    v = 0u;
-                } else {
-                    v = od->regions[r].key[(roff - OTFDEC_RX_KEY0_OFF) / 4u];
-                }
+                /* KEYRx always reads as zero on the hardware. */
+                v = 0u;
                 break;
             default:
                 v = 0u;
@@ -320,40 +346,51 @@ mm_bool mm_otfdec_write(void *opaque, mm_u32 offset, mm_u32 size_bytes,
         roff = offset - rbase;
 
         switch (roff) {
-        case OTFDEC_RX_CFGR_OFF:
-            /* CONFIGLOCK: once set, CFGR bits (except EN) are frozen */
-            if ((od->regions[r].cfgr & CFGR_CFGLOCK) != 0u) {
-                /* only EN bit may still be toggled */
-                od->regions[r].cfgr = (od->regions[r].cfgr & ~CFGR_EN) |
-                                      (value & CFGR_EN);
-            } else {
-                /* Preserve read-only KEYCRC bits; accept EN/MODE/KEYLOCK/CFGLOCK */
-                od->regions[r].cfgr =
-                    (od->regions[r].cfgr & CFGR_KEYCRC_MASK) |
-                    (value & ~CFGR_KEYCRC_MASK);
+        case OTFDEC_RX_CFGR_OFF: {
+            mm_u32 old_cfgr = od->regions[r].cfgr;
+            mm_u32 new_cfgr;
+            mm_bool mode_changed;
+
+            /* CONFIGLOCK freezes the complete configuration, including
+             * REG_EN.  It also implies KEYLOCK when it is first set. */
+            if ((old_cfgr & CFGR_CONFIGLOCK) != 0u) {
+                return MM_TRUE;
             }
-            /* Setting KEYLOCK now implies CRC is already computed */
+            new_cfgr = (old_cfgr & CFGR_KEYCRC_MASK) |
+                       (value & CFGR_WRITABLE_MASK);
+            if ((value & CFGR_CONFIGLOCK) != 0u) {
+                new_cfgr |= CFGR_KEYLOCK;
+            }
+            mode_changed = ((old_cfgr & CFGR_MODE_MASK) !=
+                            (new_cfgr & CFGR_MODE_MASK)) ? MM_TRUE : MM_FALSE;
+            if (mode_changed) {
+                otfdec_clear_key(&od->regions[r]);
+            }
+            od->regions[r].cfgr = new_cfgr;
+            otfdec_update_keycrc(&od->regions[r]);
+            otfdec_cache_invalidate(&od->regions[r]);
             return MM_TRUE;
+        }
         case OTFDEC_RX_START_OFF:
-            if ((od->regions[r].cfgr & CFGR_CFGLOCK) == 0u) {
+            if ((od->regions[r].cfgr & CFGR_CONFIGLOCK) == 0u) {
                 od->regions[r].start_addr = value;
                 otfdec_cache_invalidate(&od->regions[r]);
             }
             return MM_TRUE;
         case OTFDEC_RX_END_OFF:
-            if ((od->regions[r].cfgr & CFGR_CFGLOCK) == 0u) {
+            if ((od->regions[r].cfgr & CFGR_CONFIGLOCK) == 0u) {
                 od->regions[r].end_addr = value;
                 otfdec_cache_invalidate(&od->regions[r]);
             }
             return MM_TRUE;
         case OTFDEC_RX_NONCE0_OFF:
-            if ((od->regions[r].cfgr & CFGR_CFGLOCK) == 0u) {
+            if ((od->regions[r].cfgr & CFGR_CONFIGLOCK) == 0u) {
                 od->regions[r].nonce[0] = value;
                 otfdec_cache_invalidate(&od->regions[r]);
             }
             return MM_TRUE;
         case OTFDEC_RX_NONCE1_OFF:
-            if ((od->regions[r].cfgr & CFGR_CFGLOCK) == 0u) {
+            if ((od->regions[r].cfgr & CFGR_CONFIGLOCK) == 0u) {
                 od->regions[r].nonce[1] = value;
                 otfdec_cache_invalidate(&od->regions[r]);
             }
@@ -365,6 +402,19 @@ mm_bool mm_otfdec_write(void *opaque, mm_u32 offset, mm_u32 size_bytes,
             if ((od->regions[r].cfgr & CFGR_KEYLOCK) == 0u) {
                 ki = (roff - OTFDEC_RX_KEY0_OFF) / 4u;
                 od->regions[r].key[ki] = value;
+                if (ki == od->regions[r].key_next) {
+                    od->regions[r].key_written |= (mm_u8)(1u << ki);
+                    od->regions[r].key_next++;
+                } else {
+                    /* An out-of-order write invalidates the sequence.  A
+                     * subsequent KEYR0 write can start a new sequence. */
+                    od->regions[r].key_written = 0u;
+                    od->regions[r].key_next = 0u;
+                    if (ki == 0u) {
+                        od->regions[r].key_written = 1u;
+                        od->regions[r].key_next = 1u;
+                    }
+                }
                 otfdec_update_keycrc(&od->regions[r]);
                 otfdec_cache_invalidate(&od->regions[r]);
             }
@@ -381,35 +431,39 @@ mm_bool mm_otfdec_write(void *opaque, mm_u32 offset, mm_u32 size_bytes,
 /* -------------------------------------------------------------------------
  * Decrypt hook (called by spiflash mmap read path)
  *
- * The CTR block per RM0481 §40.4:
- *   Word[0] = NONCE_HI  (big-endian in the AES input → byte[0..3])
- *   Word[1] = NONCE_LO  (byte[4..7])
- *   Word[2] = start_addr with lower 4 bits cleared (byte[8..11])
- *   Word[3] = (addr & ~0xFu)  (byte[12..15])
- *
- * Each word is stored in the counter block in big-endian byte order so that
- * the AES-ECB encrypt over it yields the correct keystream.
+ * CR=0 selects decryption and is the normal XIP-read mode.  REG_EN enables
+ * each region independently.  CR=1 selects the hardware encryption mode;
+ * this read hook serves the raw bytes in that mode (encryption on writes is
+ * outside the current SPI-flash read path).
  * ------------------------------------------------------------------------- */
+static void otfdec_put_u32_be(mm_u8 *out, mm_u32 value)
+{
+    out[0] = (mm_u8)((value >> 24) & 0xFFu);
+    out[1] = (mm_u8)((value >> 16) & 0xFFu);
+    out[2] = (mm_u8)((value >>  8) & 0xFFu);
+    out[3] = (mm_u8)( value        & 0xFFu);
+}
+
 mm_bool mm_otfdec_decrypt_block(void *opaque, mm_u32 addr, mm_u8 *block16)
 {
     struct mm_otfdec *od = (struct mm_otfdec *)opaque;
+    static mm_bool enhanced_warning_given = MM_FALSE;
     mm_u32 r;
     mm_u32 block_addr;
     mm_u8 key_bytes[16];
     mm_u8 ctr_block[16];
     mm_u8 keystream[16];
-    mm_u32 nonce_hi;
-    mm_u32 nonce_lo;
-    mm_u32 start_hi;
-    mm_u32 block_w;
+    mm_u32 ctr_words[4];
+    mm_u32 version;
+    mm_u32 low_word;
     int i;
 
     if (od == 0 || block16 == 0) {
         return MM_FALSE;
     }
 
-    /* Global enable */
-    if ((od->cr & OTFDEC_CR_EN) == 0u) {
+    /* CR bit 0 is ENC.  It must not disable decryption when clear. */
+    if ((od->cr & OTFDEC_CR_ENC) != 0u) {
         return MM_FALSE;
     }
 
@@ -419,7 +473,19 @@ mm_bool mm_otfdec_decrypt_block(void *opaque, mm_u32 addr, mm_u8 *block16)
         struct otfdec_region *reg = &od->regions[r];
 
         /* Region must be enabled */
-        if ((reg->cfgr & CFGR_EN) == 0u) {
+        if ((reg->cfgr & CFGR_REG_EN) == 0u) {
+            continue;
+        }
+
+        /* MODE=3 is proprietary enhanced encryption.  Do not silently apply
+         * the ordinary AES-CTR transform to that mode. */
+        if ((reg->cfgr & CFGR_MODE_MASK) == (3u << CFGR_MODE_SHIFT)) {
+            if (!enhanced_warning_given) {
+                enhanced_warning_given = MM_TRUE;
+                fprintf(stderr,
+                        "[OTFDEC] MODE=3 enhanced encryption is not modelled; "
+                        "serving raw data\n");
+            }
             continue;
         }
 
@@ -434,46 +500,34 @@ mm_bool mm_otfdec_decrypt_block(void *opaque, mm_u32 addr, mm_u8 *block16)
             return MM_TRUE;
         }
 
-        /* Build key bytes (little-endian word order per RM0481) */
+        /* AES key: KEYR3, KEYR2, KEYR1, KEYR0, most-significant word first,
+         * with big-endian bytes inside each word. */
         for (i = 0; i < 4; i++) {
-            key_bytes[i * 4 + 0] = (mm_u8)(reg->key[i] & 0xFFu);
-            key_bytes[i * 4 + 1] = (mm_u8)((reg->key[i] >>  8) & 0xFFu);
-            key_bytes[i * 4 + 2] = (mm_u8)((reg->key[i] >> 16) & 0xFFu);
-            key_bytes[i * 4 + 3] = (mm_u8)((reg->key[i] >> 24) & 0xFFu);
+            mm_u32 word = reg->key[3 - i];
+            key_bytes[i * 4 + 0] = (mm_u8)((word >> 24) & 0xFFu);
+            key_bytes[i * 4 + 1] = (mm_u8)((word >> 16) & 0xFFu);
+            key_bytes[i * 4 + 2] = (mm_u8)((word >>  8) & 0xFFu);
+            key_bytes[i * 4 + 3] = (mm_u8)( word        & 0xFFu);
         }
 
-        /*
-         * Build counter block per RM0481 §40.4 (big-endian word layout):
-         *   [0..3]   = NONCE_HI  (nonce[1])
-         *   [4..7]   = NONCE_LO  (nonce[0])
-         *   [8..11]  = RxSTARTADDR & ~0xFu  (upper part of region start)
-         *   [12..15] = block_addr (block-aligned absolute address)
+        /* RM0481 counter block:
+         *   127:96  NONCER1
+         *    95:64  NONCER0
+         *    63:48  0
+         *    47:32  region version
+         *    31:30  0
+         *    29:28  region number - 1 (the zero-based model index)
+         *    27:0   block address bits 31:4
          */
-        nonce_hi  = reg->nonce[1];
-        nonce_lo  = reg->nonce[0];
-        start_hi  = reg->start_addr & ~0xFu;
-        block_w   = block_addr;
-
-        /* Word 0: NONCE_HI big-endian */
-        ctr_block[0]  = (mm_u8)((nonce_hi >> 24) & 0xFFu);
-        ctr_block[1]  = (mm_u8)((nonce_hi >> 16) & 0xFFu);
-        ctr_block[2]  = (mm_u8)((nonce_hi >>  8) & 0xFFu);
-        ctr_block[3]  = (mm_u8)( nonce_hi        & 0xFFu);
-        /* Word 1: NONCE_LO big-endian */
-        ctr_block[4]  = (mm_u8)((nonce_lo >> 24) & 0xFFu);
-        ctr_block[5]  = (mm_u8)((nonce_lo >> 16) & 0xFFu);
-        ctr_block[6]  = (mm_u8)((nonce_lo >>  8) & 0xFFu);
-        ctr_block[7]  = (mm_u8)( nonce_lo        & 0xFFu);
-        /* Word 2: start_addr (lower 4 bits cleared) big-endian */
-        ctr_block[8]  = (mm_u8)((start_hi >> 24) & 0xFFu);
-        ctr_block[9]  = (mm_u8)((start_hi >> 16) & 0xFFu);
-        ctr_block[10] = (mm_u8)((start_hi >>  8) & 0xFFu);
-        ctr_block[11] = (mm_u8)( start_hi        & 0xFFu);
-        /* Word 3: block_addr big-endian */
-        ctr_block[12] = (mm_u8)((block_w >> 24) & 0xFFu);
-        ctr_block[13] = (mm_u8)((block_w >> 16) & 0xFFu);
-        ctr_block[14] = (mm_u8)((block_w >>  8) & 0xFFu);
-        ctr_block[15] = (mm_u8)( block_w        & 0xFFu);
+        version = (reg->cfgr & CFGR_VERSION_MASK) >> CFGR_VERSION_SHIFT;
+        low_word = ((block_addr >> 4) & 0x0FFFFFFFu) | (r << 28);
+        ctr_words[0] = reg->nonce[1];
+        ctr_words[1] = reg->nonce[0];
+        ctr_words[2] = version;
+        ctr_words[3] = low_word;
+        for (i = 0; i < 4; i++) {
+            otfdec_put_u32_be(ctr_block + i * 4, ctr_words[i]);
+        }
 
         /* AES-ECB encrypt counter block → keystream */
         if (!mm_host_aes_ecb_enc(key_bytes, 16u, ctr_block, keystream, 16u)) {
