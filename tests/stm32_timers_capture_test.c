@@ -346,6 +346,61 @@ static int test_slave_reset_respects_urs(void)
     return 0;
 }
 
+static int test_late_slave_reset_cancels_overflow_with_urs(void)
+{
+    setup();
+    wr(CCER, 0x0u);
+    wr(ARR, 99u);
+    wr(CNT, 90u);
+    wr(DIER, UIF);
+    wr(SMCR, 0x4u | (0x5u << 4));
+    wr(CR1, CEN | ARPE | (1u << 2));
+    wr(ARR, 49u);
+    stm32_timers_tick(&g_tim, 10u);
+    edge(1, MM_TRUE, 5u);
+    if (rd(CNT) != 5u) return 1;
+    if ((rd(SR) & UIF) != 0u || (rd(SR) & TIF) == 0u) return 1;
+    if (mm_nvic_is_pending(&g_nvic, TIM2_IRQ)) return 1;
+    return 0;
+}
+
+static int test_late_slave_reset_preserves_preexisting_uif_and_irq(void)
+{
+    setup();
+    wr(CCER, 0x0u);
+    wr(ARR, 99u);
+    wr(CNT, 99u);
+    wr(DIER, UIF);
+    wr(SMCR, 0x4u | (0x5u << 4));
+    wr(CR1, CEN | ARPE | (1u << 2));
+    stm32_timers_tick(&g_tim, 1u);
+    if ((rd(SR) & UIF) == 0u || !mm_nvic_is_pending(&g_nvic, TIM2_IRQ)) return 1;
+    wr(CNT, 90u);
+    wr(ARR, 49u);
+    stm32_timers_tick(&g_tim, 10u);
+    edge(1, MM_TRUE, 5u);
+    if (rd(CNT) != 5u) return 1;
+    if ((rd(SR) & UIF) == 0u || !mm_nvic_is_pending(&g_nvic, TIM2_IRQ)) return 1;
+    return 0;
+}
+
+static int test_late_slave_reset_cancels_preload_with_udis(void)
+{
+    setup();
+    wr(CCER, 0x0u);
+    wr(ARR, 99u);
+    wr(CNT, 90u);
+    wr(SMCR, 0x4u | (0x5u << 4));
+    wr(CR1, CEN | ARPE | (1u << 1) | (1u << 2));
+    wr(ARR, 49u);
+    stm32_timers_tick(&g_tim, 10u);
+    edge(1, MM_TRUE, 5u);
+    if (rd(CNT) != 5u) return 1;
+    if ((rd(SR) & UIF) != 0u || (rd(SR) & TIF) == 0u) return 1;
+    if (g_tim.timers[0].arr != 99u) return 1;
+    return 0;
+}
+
 int main(void)
 {
     struct {
@@ -369,6 +424,9 @@ int main(void)
         { "slave_reset_holds_preloads_with_udis", test_slave_reset_holds_preloads_with_udis },
         { "slave_reset_down_counter", test_slave_reset_down_counter },
         { "slave_reset_respects_urs", test_slave_reset_respects_urs },
+        { "late_slave_reset_cancels_overflow_with_urs", test_late_slave_reset_cancels_overflow_with_urs },
+        { "late_slave_reset_preserves_preexisting_uif_and_irq", test_late_slave_reset_preserves_preexisting_uif_and_irq },
+        { "late_slave_reset_cancels_preload_with_udis", test_late_slave_reset_cancels_preload_with_udis },
     };
     size_t i;
     int failures = 0;

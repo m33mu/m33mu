@@ -39,6 +39,26 @@ struct stm32_timer_soc {
     void (*output_level)(mm_u32 tim, int ch, mm_u8 level, mm_u64 cycles_ahead);
 };
 
+struct stm32_timer_snapshot {
+    mm_u32 cr1;
+    mm_u32 sr;
+    mm_u32 cnt;
+    mm_u32 psc;
+    mm_u32 arr;
+    mm_u32 ccr[4];
+    mm_u32 psc_pre;
+    mm_u32 arr_pre;
+    mm_u32 ccr_pre[4];
+    mm_u64 prev_div;
+    mm_u64 prev_period;
+    mm_u64 load_age;
+    mm_u8 icpsc_count[4];
+    mm_u8 ocref[4];
+    mm_u8 oc_out[4];
+    mm_u64 psc_accum;
+    mm_bool irq_pending;
+};
+
 struct stm32_timer_inst {
     struct stm32_timers_state *owner;
     mm_u32 index;
@@ -74,6 +94,10 @@ struct stm32_timer_inst {
     mm_u32 sec_bitmask;
     mm_bool secure_only;
     enum mm_sec_state current_sec;
+    /* Pre-batch state for rolling back a late slave reset. */
+    mm_bool snap_valid;
+    mm_u64 snap_cycles;
+    struct stm32_timer_snapshot snap;
 };
 
 struct stm32_timers_state {

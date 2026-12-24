@@ -381,7 +381,62 @@ static mm_u64 tim_cycles_to_overflow(const struct stm32_timer_inst *t)
            ((mm_u64)t->psc + 1u) - t->psc_accum;
 }
 
-static void tim_tick(struct stm32_timer_inst *t, mm_u64 cycles)
+static mm_u32 tim_sms(const struct stm32_timer_inst *t)
+{
+    return (t->smcr & 0x7u) | (((t->smcr >> 16) & 0x1u) << 3);
+}
+
+static void tim_save_snapshot(struct stm32_timer_inst *t, mm_u64 cycles)
+{
+    struct stm32_timer_snapshot *s = &t->snap;
+    s->cr1 = t->cr1;
+    s->sr = t->sr;
+    s->cnt = t->cnt;
+    s->psc = t->psc;
+    s->arr = t->arr;
+    memcpy(s->ccr, t->ccr, sizeof(s->ccr));
+    s->psc_pre = t->psc_pre;
+    s->arr_pre = t->arr_pre;
+    memcpy(s->ccr_pre, t->ccr_pre, sizeof(s->ccr_pre));
+    s->prev_div = t->prev_div;
+    s->prev_period = t->prev_period;
+    s->load_age = t->load_age;
+    memcpy(s->icpsc_count, t->icpsc_count, sizeof(s->icpsc_count));
+    memcpy(s->ocref, t->ocref, sizeof(s->ocref));
+    memcpy(s->oc_out, t->oc_out, sizeof(s->oc_out));
+    s->psc_accum = t->psc_accum;
+    s->irq_pending = (t->owner != 0 && t->owner->nvic != 0)
+                         ? mm_nvic_is_pending(t->owner->nvic, (mm_u32)t->irq)
+                         : MM_FALSE;
+    t->snap_cycles = cycles;
+    t->snap_valid = MM_TRUE;
+}
+
+static void tim_restore_snapshot(struct stm32_timer_inst *t)
+{
+    const struct stm32_timer_snapshot *s = &t->snap;
+    t->cr1 = s->cr1;
+    t->sr = s->sr;
+    t->cnt = s->cnt;
+    t->psc = s->psc;
+    t->arr = s->arr;
+    memcpy(t->ccr, s->ccr, sizeof(t->ccr));
+    t->psc_pre = s->psc_pre;
+    t->arr_pre = s->arr_pre;
+    memcpy(t->ccr_pre, s->ccr_pre, sizeof(t->ccr_pre));
+    t->prev_div = s->prev_div;
+    t->prev_period = s->prev_period;
+    t->load_age = s->load_age;
+    memcpy(t->icpsc_count, s->icpsc_count, sizeof(t->icpsc_count));
+    memcpy(t->ocref, s->ocref, sizeof(t->ocref));
+    memcpy(t->oc_out, s->oc_out, sizeof(t->oc_out));
+    t->psc_accum = s->psc_accum;
+    if (t->owner != 0 && t->owner->nvic != 0) {
+        mm_nvic_set_pending(t->owner->nvic, (mm_u32)t->irq, s->irq_pending);
+    }
+}
+
+static void tim_tick_raw(struct stm32_timer_inst *t, mm_u64 cycles)
 {
     mm_u64 first = 0u;
     t->load_age += cycles;
@@ -399,6 +454,16 @@ static void tim_tick(struct stm32_timer_inst *t, mm_u64 cycles)
         tim_run(t, first, 0u);
     }
     tim_run(t, cycles - first, first);
+}
+
+static void tim_tick(struct stm32_timer_inst *t, mm_u64 cycles)
+{
+    if (tim_sms(t) == SMS_RESET && (t->cr1 & CR1_CEN) != 0u && tim_clock_enabled(t)) {
+        tim_save_snapshot(t, cycles);
+    } else {
+        t->snap_valid = MM_FALSE;
+    }
+    tim_tick_raw(t, cycles);
 }
 
 static void tim_flag(struct stm32_timer_inst *t, mm_u32 sr_bits, mm_u32 dier_bit)
@@ -505,22 +570,10 @@ static void tim_slave_reset(struct stm32_timer_inst *t, mm_u64 late_cycles)
     tim_oc_refresh(t, 0u);
 }
 
-void stm32_timers_input_edge(struct stm32_timers_state *state, mm_u32 tim, int ti,
-                             mm_bool rising, mm_u64 late_cycles)
+static void tim_capture_input_edge(struct stm32_timer_inst *t, int ti,
+                                   mm_bool rising, mm_u64 late_cycles)
 {
-    struct stm32_timer_inst *t;
-    mm_u32 sms;
-    mm_u32 ts;
     int c;
-
-    if (state == 0 || tim >= sizeof(state->timers) / sizeof(state->timers[0]) ||
-        ti < 1 || ti > 4) {
-        return;
-    }
-    t = &state->timers[tim];
-    if (!tim_clock_enabled(t)) {
-        return;
-    }
     for (c = 1; c <= 4; ++c) {
         mm_u32 div;
         if (tim_capture_source(t, c) != ti || (t->ccer & (1u << (4 * (c - 1)))) == 0u ||
@@ -534,10 +587,45 @@ void stm32_timers_input_edge(struct stm32_timers_state *state, mm_u32 tim, int t
         t->icpsc_count[c - 1] = 0u;
         tim_capture(t, c, tim_count_at(t, late_cycles));
     }
-    sms = (t->smcr & 0x7u) | (((t->smcr >> 16) & 0x1u) << 3);
+}
+
+void stm32_timers_input_edge(struct stm32_timers_state *state, mm_u32 tim, int ti,
+                             mm_bool rising, mm_u64 late_cycles)
+{
+    struct stm32_timer_inst *t;
+    mm_u32 sms;
+    mm_u32 ts;
+    mm_bool is_reset;
+
+    if (state == 0 || tim >= sizeof(state->timers) / sizeof(state->timers[0]) ||
+        ti < 1 || ti > 4) {
+        return;
+    }
+    t = &state->timers[tim];
+    if (!tim_clock_enabled(t)) {
+        return;
+    }
+    sms = tim_sms(t);
     ts = ((t->smcr >> 4) & 0x7u) | (((t->smcr >> 20) & 0x3u) << 3);
-    if (sms == SMS_RESET && ((ts == TS_TI1FP1 && ti == 1) || (ts == TS_TI2FP2 && ti == 2)) &&
-        tim_edge_selected(t, ti, rising)) {
+    is_reset = (sms == SMS_RESET &&
+                ((ts == TS_TI1FP1 && ti == 1) || (ts == TS_TI2FP2 && ti == 2)) &&
+                tim_edge_selected(t, ti, rising));
+    /* If the reset fell inside the last ticked batch, rewind to the pre-batch
+     * snapshot and replay around the edge so canceled overflows leave no UIF,
+     * IRQ, or premature preload behind. */
+    if (is_reset && t->snap_valid && late_cycles > 0u && late_cycles <= t->snap_cycles) {
+        mm_u64 before = t->snap_cycles - late_cycles;
+        t->snap_valid = MM_FALSE;
+        tim_restore_snapshot(t);
+        tim_tick_raw(t, before);
+        tim_capture_input_edge(t, ti, rising, 0u);
+        tim_slave_reset(t, 0u);
+        tim_tick_raw(t, late_cycles);
+        return;
+    }
+    tim_capture_input_edge(t, ti, rising, late_cycles);
+    if (is_reset) {
+        t->snap_valid = MM_FALSE;
         tim_slave_reset(t, late_cycles);
     }
 }
@@ -607,6 +695,7 @@ static mm_bool tim_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 *
         /* Reading the captured value acknowledges the capture. */
         if (tim_ccs(t, c) != CCS_OUTPUT && !mmio_peek_mode()) {
             t->sr &= ~CC_BIT(c);
+            t->snap_valid = MM_FALSE;
         }
         return MM_TRUE;
     }
@@ -623,6 +712,7 @@ static mm_bool tim_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 
         return MM_TRUE;
     }
     if (offset >= 0x400u) return MM_FALSE;
+    t->snap_valid = MM_FALSE;
 
     if ((offset + size_bytes) <= (TIM_CR1 + 4u)) {
         t->cr1 = apply_write(t->cr1, offset - TIM_CR1, size_bytes, value) & 0xFFFFu;
@@ -812,5 +902,7 @@ void stm32_timers_reset(struct stm32_timers_state *state)
         t->psc_accum = 0u;
         t->secure_only = MM_FALSE;
         t->current_sec = MM_SECURE;
+        t->snap_valid = MM_FALSE;
+        t->snap_cycles = 0u;
     }
 }
