@@ -40,6 +40,8 @@ void mm_execution_advance_cycles(struct mm_scs *scs,
                                  mm_u64 *virtual_cycles,
                                  mm_u64 *cycles_since_poll)
 {
+    mm_u64 remaining;
+
     if (cycles == 0u) {
         return;
     }
@@ -52,10 +54,26 @@ void mm_execution_advance_cycles(struct mm_scs *scs,
     if (cycles_since_poll != 0) {
         *cycles_since_poll += cycles;
     }
-    mm_scs_systick_advance(scs, cycles);
-    mm_timer_tick(cfg, cycles);
     if (check_signal_trigger) {
         mm_signal_check_trigger(trigger_pc);
     }
-    mm_signal_advance(cycles);
+    remaining = cycles;
+    while (remaining > 0u) {
+        mm_u64 next = mm_signal_cycles_until_next_event();
+        mm_u64 step = (next != ~(mm_u64)0 && next < remaining) ? next : remaining;
+
+        if (step == 0u) {
+            mm_signal_advance(0u);
+            next = mm_signal_cycles_until_next_event();
+            if (next == 0u) {
+                step = remaining;
+            } else {
+                continue;
+            }
+        }
+        mm_scs_systick_advance(scs, step);
+        mm_timer_tick(cfg, step);
+        mm_signal_advance(step);
+        remaining -= step;
+    }
 }
