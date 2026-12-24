@@ -107,16 +107,17 @@ static int test_map_and_reset(void)
     wr(od, ICR_OFF, 0xFFFFFFFFu);
     CHECK(rd(od, R3_BASE + NONCE1_OFF) == 0xCAFEBABEu);
 
+    /* Readback retains the upper nibble and lower 12 bits. */
     wr(od, R0_BASE + START_OFF, 0xABCD1234u);
     wr(od, R0_BASE + END_OFF, 0xABCD1234u);
-    CHECK(rd(od, R0_BASE + START_OFF) == 0x0BCD1000u);
-    CHECK(rd(od, R0_BASE + END_OFF) == 0x0BCD1000u);
+    CHECK(rd(od, R0_BASE + START_OFF) == 0xA0000234u);
+    CHECK(rd(od, R0_BASE + END_OFF) == 0xA0000234u);
 
     /* Reset ENDADDR=0xFFF covers the first 4 KiB internally. */
     mm_otfdec_reset(od);
     wr(od, R0_BASE + CFGR_OFF, REG_EN);
     CHECK(mm_otfdec_decrypt_block(od, 0x100u, block));
-    CHECK(rd(od, R0_BASE + END_OFF) == 0u);
+    CHECK(rd(od, R0_BASE + END_OFF) == 0x00000FFFu);
     mm_otfdec_free(od);
     return 0;
 }

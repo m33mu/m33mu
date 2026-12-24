@@ -82,7 +82,7 @@
 #define CFGR_WRITABLE_MASK  (CFGR_REG_EN | CFGR_CONFIGLOCK | CFGR_KEYLOCK | \
                              CFGR_MODE_MASK | CFGR_VERSION_MASK)
 
-#define OTFDEC_ADDR_READ_MASK 0x0FFFF000u /* bits 31:28 and 11:0 read as zero */
+#define OTFDEC_ADDR_READ_MASK 0xF0000FFFu /* retain bits 31:28 and 11:0 */
 #define OTFDEC_RX_END_RESET   0x00000FFFu
 
 #define OTFDEC_NREGIONS 4u
