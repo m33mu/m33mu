@@ -240,28 +240,12 @@ mm_bool mm_execution_irq_fault_can_preempt(const struct mm_cpu *cpu, const struc
                                            const struct mm_nvic *nvic, enum mm_sec_state sec,
                                            mm_u32 exc_num)
 {
-    mm_u8 current_preempt = 0u;
-    mm_u8 current_raw = 0u;
-    mm_u8 pending_priority;
-    mm_u8 pending_preempt;
-
-    if (cpu == 0 || scs == 0 ||
-        mm_execution_irq_primask_blocks_for_sec(cpu, sec) ||
-        mm_execution_irq_faultmask_blocks_for_sec(cpu, sec) ||
+    if (cpu == 0 || scs == 0 || (cpu->primask_s | cpu->primask_ns | cpu->faultmask_s | cpu->faultmask_ns) != 0u ||
         mm_execution_irq_basepri_blocks_system_exc_for_sec(cpu, scs, sec, exc_num)) {
         return MM_FALSE;
     }
-    pending_priority = mm_execution_irq_system_exc_priority_for_sec(scs, sec, exc_num);
-    pending_preempt = mm_execution_irq_preempt_priority_value(
-        pending_priority,
-        mm_execution_irq_aircr_prigroup_for_sec(scs, sec));
-    if (mm_execution_irq_current_execution_priority(cpu, scs, nvic,
-                                                    &current_preempt,
-                                                    &current_raw) &&
-        pending_preempt >= current_preempt) {
-        return MM_FALSE;
-    }
-    return MM_TRUE;
+    return mm_execution_irq_priority_can_preempt_current(
+        cpu, scs, nvic, mm_execution_irq_system_exc_priority_for_sec(scs, sec, exc_num));
 }
 
 mm_bool mm_execution_irq_systick_pending_select(const struct mm_cpu *cpu,

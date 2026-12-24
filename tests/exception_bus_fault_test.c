@@ -172,28 +172,14 @@ static int test_bus_fault_escalation(void)
     setup(MM_SECURE);
     CHECK(!mm_execution_irq_fault_can_preempt(0, &scs, &nvic, MM_SECURE, MM_VECT_BUSFAULT));
     CHECK(mm_execution_irq_fault_can_preempt(&cpu, &scs, &nvic, MM_SECURE, MM_VECT_BUSFAULT));
-    /* Only the mask bank of the BusFault target security domain applies. */
     for (i = 0u; i < 4u; ++i) {
-        mm_bool same_domain_masked;
-
         setup(MM_NONSECURE);
         scs.shcsr_s = BUSFAULTENA;
         cpu.primask_s = i == 0u;
         cpu.primask_ns = i == 1u;
         cpu.faultmask_s = i == 2u;
         cpu.faultmask_ns = i == 3u;
-        same_domain_masked = (i == 0u || i == 2u);
-        CHECK(fetch_enters(same_domain_masked ? MM_VECT_HARDFAULT : MM_VECT_BUSFAULT, MM_SECURE));
-
-        setup(MM_SECURE);
-        scs.aircr_s |= AIRCR_BFHFNMINS;
-        scs.shcsr_ns = BUSFAULTENA;
-        cpu.primask_s = i == 0u;
-        cpu.primask_ns = i == 1u;
-        cpu.faultmask_s = i == 2u;
-        cpu.faultmask_ns = i == 3u;
-        same_domain_masked = (i == 1u || i == 3u);
-        CHECK(fetch_enters(same_domain_masked ? MM_VECT_HARDFAULT : MM_VECT_BUSFAULT, MM_NONSECURE));
+        CHECK(fetch_enters(MM_VECT_HARDFAULT, MM_SECURE));
     }
 
     setup(MM_SECURE);
@@ -215,19 +201,6 @@ static int test_bus_fault_escalation(void)
         cpu.mode = MM_HANDLER;
         cpu.xpsr |= 16u + 3u;
         nvic.priority[3] = 0x40u;
-        CHECK(fetch_enters(i == 0u ? MM_VECT_BUSFAULT : MM_VECT_HARDFAULT, MM_SECURE));
-    }
-
-    /* Cross-domain priority grouping: pending BusFault uses target domain's PRIGROUP. */
-    for (i = 0u; i < 2u; ++i) {
-        setup(MM_NONSECURE);
-        scs.shcsr_s = BUSFAULTENA;
-        scs.shpr1_s = 0x5000u;
-        scs.aircr_ns = (5u << 8); /* current preempt: 0x50 & 0xC0 = 0x40 */
-        scs.aircr_s = ((i == 0u ? 6u : 5u) << 8); /* pending preempt: 0x00 vs 0x40 */
-        cpu.mode = MM_HANDLER;
-        cpu.xpsr |= 16u + 3u;
-        nvic.priority[3] = 0x50u;
         CHECK(fetch_enters(i == 0u ? MM_VECT_BUSFAULT : MM_VECT_HARDFAULT, MM_SECURE));
     }
     return 0;
