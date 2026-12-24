@@ -759,9 +759,6 @@ static struct mm_decoded decode_16(mm_u16 hw1)
 
 /* ARMv8-M MVE (Helium) decode for the subset used by the N657 firmware.
  * Field positions confirmed empirically against the firmware disassembly:
- *   3-reg float Vd = ((insn>>12)&0xf)<<1 | ((insn>>22)&1)
- *                   Vn = ((insn>>16)&0xf)<<1 | ((insn>>7)&1)
- *                   Vm = ((insn>>0)&0xf)<<1  | ((insn>>5)&1)
  *   load/store   Vd = (((insn>>12)&0xf) | (((insn>>22)&1)<<4)) >> 1, Rn = (insn>>16)&0xf
  * Returns MM_OP_UNDEFINED when the word is not an MVE instruction. */
 static struct mm_decoded decode_mve(mm_u32 insn)
@@ -825,60 +822,6 @@ static struct mm_decoded decode_mve(mm_u32 insn)
         d.rd = (mm_u8)((((insn >> 12) & 0xfu) | (((insn >> 22) & 1u) << 4)) >> 1);
         d.rn = (mm_u8)((insn >> 16) & 0xfu);
         d.imm = (insn & 0xffu) * 4u;
-        d.undefined = MM_FALSE;
-        return d;
-    }
-
-    /* Scalar float 3-reg ops: vadd/vsub/vmul.f32 (+ GE/LT conditional). */
-    if ((insn & 0xffafff10u) == 0xee277a00u) {
-        mm_u32 b20 = (insn >> 20) & 1u;
-        mm_u32 b6 = (insn >> 6) & 1u;
-        mm_u32 b0 = insn & 1u;
-        d.rd = (mm_u8)((((insn >> 12) & 0xfu) << 1) | ((insn >> 22) & 1u));
-        d.rn = (mm_u8)((((insn >> 16) & 0xfu) << 1) | ((insn >> 7) & 1u));
-        d.rm = (mm_u8)((((insn >> 0) & 0xfu) << 1) | ((insn >> 5) & 1u));
-        if (b20 == 0u && b6 == 0u) {
-            d.kind = MM_OP_MVE_VMUL_F32;
-            d.imm = 0u;
-        } else if (b6 == 0u) {
-            d.kind = MM_OP_MVE_VADD_F32;
-            d.imm = b0;  /* 0=AL, 1=GE */
-        } else {
-            d.kind = MM_OP_MVE_VSUB_F32;
-            d.imm = b0;  /* 0=AL, 1=LT */
-        }
-        d.undefined = MM_FALSE;
-        return d;
-    }
-
-    /* vcvt family (2-reg, variant in bits16-19). */
-    if ((insn & 0xffb8cfdcu) == 0xeeb84ac4u) {
-        mm_u32 variant = (insn >> 16) & 0xfu;
-        d.rd = (mm_u8)((((insn >> 12) & 0xfu) << 1) | ((insn >> 22) & 1u));
-        d.rm = (mm_u8)((((insn >> 0) & 0xfu) << 1) | ((insn >> 5) & 1u));
-        if (variant == 0x8u) {
-            d.kind = MM_OP_MVE_VCVT_F32_S32;
-            d.imm = 0u;
-        } else if (variant == 0xa) {
-            d.kind = MM_OP_MVE_VCVT_F32_S32;
-            d.imm = (insn & 0xfu) * 6u;  /* fraction bits = field * 6 */
-        } else if (variant == 0xc) {
-            d.kind = MM_OP_MVE_VCVT_U32_F32;
-            d.imm = 0u;
-        } else if (variant == 0xd) {
-            d.kind = MM_OP_MVE_VCVT_S32_F32;
-            d.imm = 0u;
-        } else {
-            return d;  /* unknown vcvt variant */
-        }
-        d.undefined = MM_FALSE;
-        return d;
-    }
-
-    /* vcmpe.f32: compare q[Vd][0] with #0.0, set flags. */
-    if (insn == 0xeef57ac0u) {
-        d.kind = MM_OP_MVE_VCMPE_F32;
-        d.rd = (mm_u8)((((insn >> 12) & 0xfu) << 1) | ((insn >> 22) & 1u));
         d.undefined = MM_FALSE;
         return d;
     }
