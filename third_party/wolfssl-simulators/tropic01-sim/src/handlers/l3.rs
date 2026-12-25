@@ -314,7 +314,8 @@ fn derive_public_key(slot: &EccSlot) -> Option<Vec<u8>> {
         CurveKind::Ed25519 => {
             let bytes: [u8; 32] = slot.private_key.as_slice().try_into().ok()?;
             let signing = Ed25519Signing::from_bytes(&bytes);
-            Some(signing.verifying_key().to_bytes().to_vec())
+            let pub_key: [u8; ED25519_PUBKEY_LEN] = signing.verifying_key().to_bytes();
+            Some(pub_key.to_vec())
         }
         CurveKind::P256 => {
             let secret = P256Secret::from_slice(&slot.private_key).ok()?;
@@ -324,7 +325,7 @@ fn derive_public_key(slot: &EccSlot) -> Option<Vec<u8>> {
             // X||Y form `lt_in__ecc_key_read` checks against
             // `TR01_CURVE_P256_PUBKEY_LEN = 64`.
             let bytes = pt.as_bytes();
-            if bytes.len() != 65 || bytes[0] != 0x04 {
+            if bytes.len() != 1 + P256_PUBKEY_LEN || bytes[0] != 0x04 {
                 return None;
             }
             Some(bytes[1..].to_vec())
