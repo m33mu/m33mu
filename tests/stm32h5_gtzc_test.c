@@ -1627,10 +1627,10 @@ static int test_otfdec(void)
     const mm_u32 reg = ((g_part->events[3] >> EV_OTFDEC1) & 1u) != 0u ? 4u : 0u;
 
     CHECK(setup());
-    s_wr(OTFDEC_R1START, 0x7000u);
-    CHECK(n_rd(OTFDEC_R1START) == 0x7000u && no_flag());
+    s_wr(OTFDEC_R1START, 0x90000000u);
+    CHECK(n_rd(OTFDEC_R1START) == 0x90000000u && no_flag());
     CHECK(n_wr(OTFDEC_R1START, 0u) && only_flag(reg, EV_OTFDEC1));
-    CHECK(s_rd(OTFDEC_R1START) == 0x7000u && no_fault());
+    CHECK(s_rd(OTFDEC_R1START) == 0x90000000u && no_fault());
     return 0;
 }
 
@@ -1709,7 +1709,7 @@ static int trustzone_off_checks(void)
     CHECK(n_wr(SBS(0x148u), ALL) && n_rd(SBS(0x148u)) == 0u);
     CHECK(n_wr(SBS(0x14Cu), 1u) && n_rd(SBS(0x14Cu)) == 1u);
     CHECK(n_wr(SBS(0x34u), 0x5u) && n_rd(SBS(0x34u)) == 0u);
-    CHECK(n_wr(OTFDEC_R1START, 0x7000u) && n_rd(OTFDEC_R1START) == 0x7000u);
+    CHECK(n_wr(OTFDEC_R1START, 0x90000000u) && n_rd(OTFDEC_R1START) == 0x90000000u);
     CHECK(n_wr(SPI1_CFG1, 7u) && n_rd(SPI1_CFG1) == 7u);
     CHECK(no_fault());
     return 0;
