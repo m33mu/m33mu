@@ -29,6 +29,9 @@ def main():
     ap.add_argument("--period", action="append", default=[], metavar="PIN:COUNT:PERIOD_NS:TOL_NS",
                     help="COUNT changes at t >= 0, PERIOD_NS apart within TOL_NS, "
                          "the first one PERIOD_NS after the trigger within TOL_NS")
+    ap.add_argument("--widths", action="append", default=[], metavar="PIN:NS,NS,...:TOL_NS",
+                    help="times between consecutive changes of a pin, from its first high level "
+                         "to the end of the run, within TOL_NS")
     args = ap.parse_args()
 
     rows = load(args.csv)
@@ -57,6 +60,17 @@ def main():
                       f"expected {period} +/- {tol}")
                 failed = True
             prev = t
+
+    for spec in args.widths:
+        pin, widths, tol = spec.split(":")
+        want, tol = [int(w) for w in widths.split(",")], int(tol)
+        changes = [(t, level) for t, p, level in rows if p == pin]
+        while changes and changes[0][1] != "1":
+            changes.pop(0)
+        got = [b[0] - a[0] for a, b in zip(changes, changes[1:])]
+        if len(got) != len(want) or any(abs(g - w) > tol for g, w in zip(got, want)):
+            print(f"{pin}: widths {got} ns, expected {want} +/- {tol}")
+            failed = True
 
     if failed:
         sys.exit(1)
