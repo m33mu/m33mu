@@ -152,7 +152,9 @@ static int test_register_numbers(void)
 
     memset(&cpu, 0, sizeof(cpu));
     cpu.r[3] = 0x12345678u;
-    if (!request_gets(&cpu, 0, "p3", "78563412") || !request_gets(&cpu, 0, "p19", "E01") ||
+    cpu.psplim_ns = 0x20001000u;
+    if (!request_gets(&cpu, 0, "p3", "78563412") || !request_gets(&cpu, 0, "p18", "00100020") ||
+        !request_gets(&cpu, 0, "p19", "E01") ||
         !request_gets(&cpu, 0, "p100000003", "E01") || !request_gets(&cpu, 0, "P100000003=00000000", "E01") ||
         !request_gets(&cpu, 0, "P3=efbeadde", "OK") || cpu.r[3] != 0xDEADBEEFu) {
         return 1;
