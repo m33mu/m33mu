@@ -106,6 +106,82 @@ static int test_monitor_fault_clock_with_argument_adds_clock(void)
     return 0;
 }
 
+/* Handles one request; MM_TRUE if the reply packet is exactly `want`. */
+static mm_bool request_gets(struct mm_cpu *cpu, const char *exec_path, const char *request, const char *want)
+{
+    static struct mm_gdb_stub stub;
+    struct mm_memmap map;
+    struct mmio_region regions[1];
+    char wire[4096];
+    char packet[4096];
+    size_t len = 0;
+    ssize_t n;
+    int fds[2];
+
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) {
+        return MM_FALSE;
+    }
+    memset(&map, 0, sizeof(map));
+    memset(regions, 0, sizeof(regions));
+    mm_memmap_init(&map, regions, 1u);
+    mm_gdb_stub_init(&stub);
+    stub.connected = MM_TRUE;
+    stub.client_fd = fds[1];
+    if (exec_path != 0) {
+        mm_gdb_stub_set_exec_path(&stub, exec_path);
+    }
+    gdb_send_packet(fds[0], request);
+    mm_gdb_stub_handle(&stub, cpu, &map);
+    close(fds[1]);
+    while ((n = read(fds[0], wire + len, sizeof(wire) - 1u - len)) > 0) {
+        len += (size_t)n;
+    }
+    close(fds[0]);
+    wire[len] = '\0';
+    snprintf(packet, sizeof(packet), "$%s#", want);
+    if (strstr(wire, packet) == 0) {
+        printf("gdbstub_packet_test: %s: got %s\n", request, wire);
+        return MM_FALSE;
+    }
+    return MM_TRUE;
+}
+
+static int test_register_numbers(void)
+{
+    static struct mm_cpu cpu;
+
+    memset(&cpu, 0, sizeof(cpu));
+    cpu.r[3] = 0x12345678u;
+    cpu.psplim_ns = 0x20001000u;
+    if (!request_gets(&cpu, 0, "p3", "78563412") || !request_gets(&cpu, 0, "p18", "00100020") ||
+        !request_gets(&cpu, 0, "p19", "E01") ||
+        !request_gets(&cpu, 0, "p100000003", "E01") || !request_gets(&cpu, 0, "P100000003=00000000", "E01") ||
+        !request_gets(&cpu, 0, "P3=efbeadde", "OK") || cpu.r[3] != 0xDEADBEEFu) {
+        return 1;
+    }
+    return 0;
+}
+
+static int test_xfer_range(void)
+{
+    static struct mm_cpu cpu;
+    char rest[2048];
+
+    memset(&cpu, 0, sizeof(cpu));
+    snprintf(rest, sizeof(rest), "l%s", target_xml + 1);
+    if (!request_gets(&cpu, "/fw.elf", "qXfer:exec-file:read:0,3", "m/fw") ||
+        !request_gets(&cpu, "/fw.elf", "qXfer:exec-file:read:4,40", "lelf") ||
+        !request_gets(&cpu, "/fw.elf", "qXfer:exec-file:read:4,ffffffff", "lelf") ||
+        !request_gets(&cpu, "/fw.elf", "qXfer:exec-file:read:7,1", "l") ||
+        !request_gets(&cpu, "/fw.elf", "qXfer:exec-file:read:100000000,1", "E01") ||
+        !request_gets(&cpu, 0, "qXfer:features:read:target.xml:0,5", "m<?xml") ||
+        !request_gets(&cpu, 0, "qXfer:features:read:target.xml:fffffff0,20", "l") ||
+        !request_gets(&cpu, 0, "qXfer:features:read:target.xml:1,ffffffff", rest)) {
+        return 1;
+    }
+    return 0;
+}
+
 static size_t hex_decode_bytes_n(const char *in, size_t n, char *out)
 {
     size_t i;
@@ -219,6 +295,8 @@ int main(void)
     if (test_gdb_send_packet_keeps_full_1020_char_payload() != 0) return 1;
     if (test_long_console_message_arrives_whole() != 0) return 1;
     if (test_monitor_fault_clock_with_argument_adds_clock() != 0) return 1;
+    if (test_register_numbers() != 0) return 1;
+    if (test_xfer_range() != 0) return 1;
     {
         struct mm_gdb_stub stub;
         struct mm_memmap map;
