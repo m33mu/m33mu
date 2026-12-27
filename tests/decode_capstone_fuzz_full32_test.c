@@ -482,7 +482,7 @@ static int run_range(mm_u32 start, mm_u32 end)
             dec = mm_decode_t32(&fetch);
             /* Capstone's generic Thumb mode labels M55 MVE encodings as
              * coprocessor instructions, so it cannot validate this family. */
-            if (dec.kind >= MM_OP_MVE_DLS && dec.kind <= MM_OP_MVE_VCMPE_F32) {
+            if (dec.kind >= MM_OP_MVE_DLS && dec.kind <= MM_OP_MVE_VSTRW) {
                 continue;
             }
             if (!capstone_cross_check(&fetch, &dec)) {
@@ -539,7 +539,7 @@ static int run_range(mm_u32 start, mm_u32 end)
 
             dec = mm_decode_t32(&fetch);
             /* Capstone's generic Thumb mode has no M55 MVE decoding. */
-            if (dec.kind >= MM_OP_MVE_DLS && dec.kind <= MM_OP_MVE_VCMPE_F32) {
+            if (dec.kind >= MM_OP_MVE_DLS && dec.kind <= MM_OP_MVE_VSTRW) {
                 continue;
             }
             if (!capstone_cross_check(&fetch, &dec)) {
